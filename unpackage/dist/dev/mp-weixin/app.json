@@ -1,0 +1,17 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/game/game",
+    "pages/settle/settle",
+    "pages/shop/shop",
+    "pages/collection/collection"
+  ],
+  "window": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "重生之我在地摊卖淀粉肠",
+    "navigationBarBackgroundColor": "#0d0b14",
+    "backgroundColor": "#0d0b14"
+  },
+  "darkmode": false,
+  "usingComponents": {}
+}
