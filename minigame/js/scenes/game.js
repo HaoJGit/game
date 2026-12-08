@@ -10,7 +10,7 @@ const ui = require('../ui.js')
 const audio = require('../audio.js')
 const bg = require('../bg.js')
 
-const NIGHT_LEN = 150   // 一晚 150 秒
+const NIGHT_LEN = 100   // 一晚 100 秒（加快节奏）
 // 烤糊宽限 / 时机黄区宽度：随摊位升级变化（store）
 function burnT() { return store.burnGrace() }
 function zoneW() { return store.zoneWidth() }
@@ -86,14 +86,24 @@ const CHALLENGE_LOSE_REACTIONS = [
 const STORY_LINES = [
   '这根肠 3 块钱——前世的你瞧不上，现在它是你全部的本钱',
   '铁板不会问你有没有创业经验',
-  '12 万负债 = 4 万根肠。今天又啃下来一小口',
+  '20 万负债 = 6 万多根肠。今天又啃下来一小口',
   '不追风口的日子里，连辣椒都是香的',
   '催收电话终于停了——因为你把手机关了（认真脸）',
   '今天的目标：把昨天的自己烤熟',
   '前世你在写 BP、在敬酒；这一世，铁板只认火候',
   '风口没追上，铁板追上了',
   '舅公说得对：夜市不骗肯站住的人',
-  '再卖 39997 根，12 万就清了。加油，老板'
+  '再卖 6 万多根，20 万就清了。加油，老板'
+]
+
+// 新手引导步骤：target=要高亮的区域，wait=通过条件（next=点任意处继续 / zone=真踩区 / cuts=子弹时间结束自动过）
+const TUT_STEPS = [
+  { text: '欢迎回到 2010！这一世你欠着 20 万网贷——一根一根肠，把钱挣干净。先学会摆摊！', wait: 'next' },
+  { text: '客人在最上面排队，头像下面的血条是耐心，掉光就走人。把肠卖给他们才能挣钱！', target: 'queue', wait: 'next' },
+  { text: '白色竖线来回扫：等它滑进黄区/绿区，立刻按下面的大红「撒料」键！按错了没关系，多练几次', target: 'sell', wait: 'zone' },
+  { text: '撒料时间！手指在烤肠上来回划——划得越多、连击越高，这一单卖得越贵！', target: 'sausage', wait: 'cuts' },
+  { text: '记住赚钱的去向：回首页看「前世债务」卡，钱够了就去还债——每还清一期算过一关、解锁一段剧情，还清 20 万达成真结局！', wait: 'next' },
+  { text: '学会啦！今晚客人就交给你了。目标：还清 20 万，无债一身轻！', wait: 'next' }
 ]
 const MISS_TIPS = ['时机不对！看准竖线', '手快了……', '手慢了！竖线溜走了']
 
@@ -337,6 +347,8 @@ const scene = {
   surgeDone: false,
   faultT: 0,
   faultDone: false,
+  tut: { on: false, step: 0 },  // 新手引导
+  goal: null,                   // 今晚小目标
   L: null,
   press: null,
   modal: null,
@@ -375,18 +387,166 @@ const scene = {
     this.greenStreak = 0
     this.taunt = null
     this.critFx = null
+    this.tut = { on: false, step: 0 }
     this.night = { revenue: 0, cost: 0, fines: 0, served: 0, perfect: 0, bad: 0, bets: 0 }
     const r = Math.random()
     if (r < 0.55) { this.weather = '晴'; this.weatherMult = 1 }
     else if (r < 0.85) { this.weather = '周末'; this.weatherMult = 1.45 }
     else { this.weather = '小雨'; this.weatherMult = 0.65 }
-    this.notice('今夜天气：' + this.weather + '，出摊！', 'good')
+    this.goal = store.nightGoal(store.state.day)
+    this.notice('今夜天气：' + this.weather + ' · 目标：' + this.goal.text, 'good')
     this.startGrill()
     // 顾客一开场就到，避免点空
     this.spawnCustomer()
+    // 首次进入：新手引导（时间暂停，真实操作教学）
+    if (!store.state.tutorialDone) this.startTutorial()
   },
 
   leave() {},
+
+  // ================= 新手引导（时间暂停，真实操作教学） =================
+  startTutorial() {
+    this.tut = { on: true, step: 0 }
+    this.haggleChance = 0 // 教学期间不触发砍价弹窗
+    this.notice('老板娘：跟我学摆摊！', 'good')
+  },
+
+  // 教学期间的主循环：只跑时机条扫描 + 子弹时间 + 特效衰减，不推时间/不刷客/不来事件
+  tutUpdate(dt) {
+    // 时机条继续扫（练习手感）
+    if (this.batchActive()) {
+      const rate = dt / this.blockPer
+      this.lineX += rate
+      if (this.lineX > 1) {
+        this.lineX = 0
+        this.blockPer = 2.8 + Math.random() * 1.2
+        this.zoneX = 0.25 + Math.random() * Math.max(0.01, 1 - zoneW() - 0.25)
+        this.greenOff = 0.5
+      }
+    }
+    // 子弹时间照常
+    if (this.mode === 'bullet') this.updateBullet(dt)
+    // 飘字 / 横幅 / 暴击动画 / 粒子衰减
+    for (let i = this.notices.length - 1; i >= 0; i--) {
+      this.notices[i].life -= dt
+      if (this.notices[i].life <= 0) this.notices.splice(i, 1)
+    }
+    if (this.resultBanner) {
+      this.resultBanner.life -= dt
+      if (this.resultBanner.life <= 0) this.resultBanner = null
+    }
+    if (this.critFx) {
+      this.critFx.life -= dt
+      if (this.critFx.life <= 0) this.critFx = null
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i]
+      p.life -= dt
+      p.x += p.vx * dt
+      p.y += p.vy * dt
+      if (p.kind !== 'text') p.vy += 320 * dt
+      if (p.life <= 0) this.particles.splice(i, 1)
+    }
+  },
+
+  tutNext() {
+    if (this.tut.step >= TUT_STEPS.length - 1) { this.tutFinish(); return }
+    this.tut.step++
+    audio.play('flip')
+    vibrate('light')
+  },
+
+  tutFinish() {
+    this.tut.on = false
+    store.state.tutorialDone = true
+    store.save()
+    this.notice('路灯亮了，正式开张！', 'good')
+  },
+
+  tutStep() {
+    return TUT_STEPS[this.tut.step] || TUT_STEPS[0]
+  },
+
+  // 引导遮罩：暗幕 + 目标高亮圈 + 指向箭头 + 文字气泡 + 跳过按钮
+  drawTut(ctx, w, h, L) {
+    const G = SM.G
+    const st = this.tutStep()
+    ctx.save()
+    ctx.fillStyle = 'rgba(5,4,10,0.55)'
+    ctx.fillRect(0, 0, w, h)
+
+    // 目标高亮圈
+    let tr = null
+    if (st.target === 'queue') tr = { x: 10, y: 62, w: w - 20, h: 124 }
+    else if (st.target === 'sell' && L && L.sell) tr = L.sell
+    else if (st.target === 'sausage') {
+      const r = this.bulletRect(w, h)
+      tr = { x: r.x - 14, y: r.y - 14, w: r.w + 28, h: r.h + 28 }
+    }
+    if (tr) {
+      const pulse = 3 + Math.sin(G.time * 6) * 2
+      ctx.shadowColor = 'rgba(255,201,60,0.9)'
+      ctx.shadowBlur = 16
+      ui.strokeRR(ctx, tr.x - pulse, tr.y - pulse, tr.w + pulse * 2, tr.h + pulse * 2, 16, '#ffd97a', 3)
+      ctx.shadowBlur = 0
+    }
+
+    // 气泡
+    const pad = 14
+    const bw = w - pad * 2
+    const lines = ui.wrapLines(ctx, st.text, bw - 28, 14)
+    const bh = 46 + lines.length * 22 + 26
+    let by = h * 0.40
+    if (st.target === 'queue') by = h * 0.44
+    else if (st.target === 'sell') by = h * 0.30
+    else if (st.target === 'sausage') by = h * 0.66
+    const bx = pad
+    ui.fillRR(ctx, bx, by, bw, bh, 14, 'rgba(28,23,38,0.96)')
+    ui.strokeRR(ctx, bx, by, bw, bh, 14, 'rgba(255,201,60,0.75)', 1.5)
+    lines.forEach((ln, i) => {
+      ui.text(ctx, ln, bx + 14, by + 20 + i * 22, { size: 14, color: '#efe6f5' })
+    })
+    const footY = by + bh - 18
+    // 步数
+    ui.text(ctx, '引导 ' + (this.tut.step + 1) + '/' + TUT_STEPS.length, bx + 14, footY, {
+      size: 11, color: ui.PAL.dim, baseline: 'middle'
+    })
+    // 跳过按钮
+    const skipW = 86
+    const skipR = { x: bx + bw - skipW - 12, y: footY - 12, w: skipW, h: 24 }
+    if (L) L.tutSkip = skipR
+    ui.button(ctx, skipR.x, skipR.y, skipR.w, skipR.h, '跳过引导', {
+      bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: ui.PAL.dim, size: 12, weight: 'normal', radius: 12
+    })
+    // 提示语
+    const hint = st.wait === 'next' ? '轻点任意处继续' : st.wait === 'zone' ? '等白线进黄区，按「撒料」！' : '在烤肠上来回划！'
+    ui.text(ctx, hint, bx + bw / 2 - 8, footY, {
+      size: 12, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
+    })
+
+    // 指向箭头（目标在气泡下方→下箭头；上方→上箭头）
+    if (tr) {
+      const below = tr.y + tr.h / 2 > by + bh
+      const ay0 = below ? by + bh + 2 : by - 26
+      const bob = Math.sin(G.time * 8) * 3
+      const ay = ay0 + bob
+      const cx = w / 2
+      ctx.fillStyle = '#ffd97a'
+      ctx.beginPath()
+      if (below) {
+        ctx.moveTo(cx - 10, ay)
+        ctx.lineTo(cx + 10, ay)
+        ctx.lineTo(cx, ay + 14)
+      } else {
+        ctx.moveTo(cx - 10, ay + 14)
+        ctx.lineTo(cx + 10, ay + 14)
+        ctx.lineTo(cx, ay)
+      }
+      ctx.closePath()
+      ctx.fill()
+    }
+    ctx.restore()
+  },
 
   // ================= 上一批新肠（按余额一次性进货，最多8根） =================
   startGrill() {
@@ -534,9 +694,10 @@ const scene = {
     }
     const hit = this.zoneHit()
     if (hit === 2) {
-      // 绿区：振动 + 3秒
+      // 绿区：振动 + 3秒（教学期给10秒体验）
       this.greenStreak++
-      this.enterBullet(3, true)
+      this.enterBullet(this.tut.on ? 10 : 3, true)
+      if (this.tut.on && this.tutStep().wait === 'zone') this.tutNext()
       vibrate('medium')
       // 正中绿心：烤肠上弹出「暴击！」动画
       if (this.greenCenterHit()) {
@@ -556,12 +717,18 @@ const scene = {
         vibrate('heavy')
       }
     } else if (hit === 1) {
-      // 黄区：2秒
+      // 黄区：2秒（教学期给10秒体验）
       this.greenStreak = 0
-      this.enterBullet(2, false)
+      this.enterBullet(this.tut.on ? 10 : 2, false)
+      if (this.tut.on && this.tutStep().wait === 'zone') this.tutNext()
     } else {
       // 空点：肠照给顾客，但时机不满足要求 → 没收入还要扣钱
       this.greenStreak = 0
+      // 教学：空点不扣钱不推进，只提示重试
+      if (this.tut.on) {
+        this.notice('没踩准！等白线滑进黄/绿区再按', 'bad')
+        return true
+      }
       this.missDeliver()
     }
     return true
@@ -727,6 +894,8 @@ const scene = {
     if (b.type === 'allin') return
     // 接受挑战时已提前用掉一根并续上，这里不再计
     if (!(b.type === 'spice' && b.sausageUsed)) this.advanceAfterSale()
+    // 教学撒料步：子弹时间结束自动进入下一步
+    if (this.tut.on && this.tutStep().wait === 'cuts') this.tutNext()
   },
 
   // 撒料交付：基础卖价原样（3/4/5 元不被放大）+ 撒料次数附加（加成只放大附加部分）
@@ -1044,7 +1213,15 @@ const scene = {
     }
     // 子弹时间
     if (this.mode === 'bullet') {
+      // 教学期间：子弹时间由教学循环驱动（时间暂停，不推夜晚进度）
+      if (this.tut.on) { this.tutUpdate(dt); return }
       this.updateBullet(dt)
+      return
+    }
+
+    // 新手引导：时间暂停，只跑教学循环
+    if (this.tut.on) {
+      this.tutUpdate(dt)
       return
     }
 
@@ -1419,9 +1596,14 @@ const scene = {
     b.lastAct = b.clock
     for (const i of hits) {
       b.cuts++
-      const sp = store.SEASONINGS[Math.floor(Math.random() * store.SEASONINGS.length)]
-      b.multiSeasons[i].push(sp.id)
-      this.lastSprinkle = sp.id // 飞溅粒子颜色跟随当前调料
+      // 与单根撒料同规则：只从已解锁调料里随机
+      const pool = ownedSprinkles()
+      const sp = pool[Math.floor(Math.random() * pool.length)]
+      b.multiSeasons[i].push(sp.name)
+      this.lastSprinkle = sp.name // 飞溅粒子颜色跟随当前调料
+      // 每根各算各的种类数：这一刀的附加 = 0.1 × 该根撒过的种类数
+      const kindsI = Math.max(1, new Set(b.multiSeasons[i]).size)
+      b.seasonBonus = (b.seasonBonus || 0) + 0.1 * kindsI
     }
     // 每根命中的肠都弹 +0.1 飘字（kind:text，和单根撒料同款渲染）
     for (const i of hits) {
@@ -1453,19 +1635,24 @@ const scene = {
     vibrate(hits.length >= 2 ? 'heavy' : 'medium')
   },
 
-  // 一锅出结算：每根基础卖价 + 撒料附加
+  // 一锅出结算：每根 = 基础卖价 + 本根撒料次数 × 0.1 × 本根撒过的调料种类数（与单根同规则）
   finishAllin(b) {
     const n = b.rects ? b.rects.length : 0
+    let bonus = 0
+    for (let i = 0; i < n; i++) {
+      const seasI = (b.multiSeasons && b.multiSeasons[i]) || []
+      const kindsI = Math.max(1, new Set(seasI).size)
+      const cutsI = seasI.length
+      bonus += cutsI * 0.1 * kindsI
+    }
     const base = n * store.sausagePrice()
-    // 与单根撒料一致：每撒一次加 0.1 × 撒过的调料种类数
-    const kinds = Math.max(1, new Set([].concat.apply([], b.multiSeasons || [])).size)
-    const pay = Math.round((base + b.cuts * 0.1 * kinds) * 10) / 10
+    const pay = Math.round((base + bonus) * 10) / 10
     store.state.money += pay
     this.night.revenue += pay
     this.night.served += n
     audio.play('cash')
     vibrate('medium')
-    this.notice('一锅出清了 ' + n + ' 根，基础 ' + base + ' + 撒料 ' + b.cuts + ' 次 × ' + kinds + ' 种调料，+' + pay + ' 元', 'good')
+    this.notice('一锅出清了 ' + n + ' 根，基础 ' + base + ' + 撒料附加 ' + bonus.toFixed(1) + '，+' + pay + ' 元', 'good')
     this.resultBanner = { text: '一锅出！' + n + ' 根 +' + pay + ' 元', color: '#1f7a4d', life: 2.2 }
     this.startGrill()
   },
@@ -1556,6 +1743,18 @@ const scene = {
     store.state.prep = { clean: false, fresh: 0 }
 
     const profit = this.night.revenue - this.night.cost - this.night.fines - this.night.bets + bonus
+
+    // 今晚小目标：达成发奖金
+    let goalDone = false
+    if (this.goal) {
+      goalDone = this.goal.type === 'served'
+        ? this.night.served >= this.goal.n
+        : this.goal.type === 'perfect'
+          ? this.night.perfect >= this.goal.n
+          : profit >= this.goal.n
+      if (goalDone) store.state.money += this.goal.bonus
+    }
+
     store.state.nights++
     store.state.totalServed += this.night.served
     store.state.totalRevenue += this.night.revenue
@@ -1575,6 +1774,7 @@ const scene = {
       bad: this.night.bad,
       profit,
       bonus,
+      goal: this.goal ? { ...this.goal, done: goalDone } : null,
       newStory,
       newCustomers
     }
@@ -1618,6 +1818,19 @@ const scene = {
         if (cb) cb()
       } else if (r === 'cancel') {
         this.modal = null
+      }
+      return
+    }
+    // 新手引导：接管点击（跳过 / 继续文字步 / 教学步只放行目标操作）
+    if (this.tut.on) {
+      const st = this.tutStep()
+      if (this.mode === 'bullet') return // 划动撒料交给 move
+      if (this.L && this.L.tutSkip && ui.hit(this.L.tutSkip, x, y)) { this.tutFinish(); return }
+      if (st.wait === 'next') { this.tutNext(); return }
+      if (st.wait === 'zone') {
+        if (this.L && this.L.sell && ui.hit(this.L.sell, x, y)) this.onSellTap()
+        else this.notice('等白线滑进黄/绿区，按下面的大红「撒料」键！', 'bad')
+        return
       }
       return
     }
@@ -2136,9 +2349,10 @@ const scene = {
     })
     hy += spiceH + 8
 
-    // 提示（连续绿区显示狂暴进度）
+    // 提示（连续绿区显示狂暴进度；引导期/平时顺带展示今晚目标）
     const streak = this.greenStreak > 0 ? '狂暴 ' + this.greenStreak + '/10 · ' : ''
-    ui.text(ctx, streak + '看准时机点「撒料」，下面开关联爆辣挑战', w / 2, hy + 8, {
+    const goalTxt = this.goal && this.greenStreak === 0 ? '目标：' + this.goal.text + ' · 奖金¥' + this.goal.bonus + ' · ' : ''
+    ui.text(ctx, streak + goalTxt + '看准时机点「撒料」，下面开关联爆辣挑战', w / 2, hy + 8, {
       size: 11, color: this.greenStreak > 0 ? '#ffd97a' : ui.PAL.dim,
       align: 'center', baseline: 'middle'
     })
@@ -2148,6 +2362,9 @@ const scene = {
       this.modal.L = ui.modalLayout(w, h, this.modal.m)
       ui.drawModal(ctx, w, h, this.modal.m, this.modal.L)
     }
+
+    // ---------- 新手引导（最上层） ----------
+    if (this.tut.on) this.drawTut(ctx, w, h, L)
   },
 
   // ================= 子弹时间渲染 =================
@@ -2511,13 +2728,12 @@ const scene = {
 
     // 计数
     if (b.type === 'allin') {
-      const kindsA = Math.max(1, new Set([].concat.apply([], b.multiSeasons || [])).size)
-      const earnedA = (b.cuts * 0.1 * kindsA).toFixed(1)
+      const earnedA = (b.seasonBonus || 0).toFixed(1)
       ui.text(ctx, '一锅出 · ' + b.rects.length + ' 根 · ' + b.cuts + ' 次', w / 2, h * 0.74, {
         size: 24, weight: 'bold', color: '#ffd97a',
         align: 'center', baseline: 'middle', shadow: '#000', shadowDy: 2
       })
-      ui.text(ctx, '+' + earnedA + ' 元 · ' + kindsA + ' 种调料 · 划过去就撒上', w / 2, h * 0.78, {
+      ui.text(ctx, '撒料附加 +' + earnedA + ' 元 · 划过去就撒上', w / 2, h * 0.78, {
         size: 16, weight: 'bold', color: '#f5e6b8',
         align: 'center', baseline: 'middle', shadow: '#000', shadowDy: 2
       })
@@ -2579,6 +2795,9 @@ const scene = {
         size: 14, color: '#ffd0c0', align: 'center', baseline: 'middle'
       })
     }
+
+    // ---------- 新手引导（最上层，撒料步） ----------
+    if (this.tut.on) this.drawTut(ctx, w, h, null)
   },
 
   // 冲刺集中线背景 + 冲刺速度线

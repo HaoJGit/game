@@ -17,6 +17,7 @@
     "compileHotReLoad": false,
     "checkInvalidKey": true,
     "ignoreDevUnusedFiles": true,
-    "bigPackageSizeSupport": true
+    "bigPackageSizeSupport": true,
+    "useGlassEaselForWxml": false
   }
 }

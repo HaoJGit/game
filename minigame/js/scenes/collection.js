@@ -15,9 +15,35 @@ const scene = {
     this.sc.off = 0
     this.press = null
     this.tab = 'customer'
+    this.guide = !store.state.guides.collection ? { idx: 0 } : null
   },
   update() {},
   leave() {},
+
+  // 首次进入指引
+  guideSteps() {
+    const self = this
+    return [
+      {
+        text: '顾客图鉴：每位客人解锁后终身来消费。卡片上有解锁条件和「小费倍率」——倍率越高单笔越赚。满足条件新客人就会来！',
+        rect() {
+          return self.L && self.L.guideCard && {
+            x: self.L.guideCard.x, y: self.L.guideCard.y + self.sc.off,
+            w: self.L.guideCard.w, h: self.L.guideCard.h
+          }
+        }
+      },
+      {
+        text: '「记忆碎片」随收摊天数自动解锁，集齐 8 块，拼出你重生的完整故事。',
+        rect() { return self.L && self.L.tabs && self.L.tabs.story }
+      }
+    ]
+  },
+  finishGuide() {
+    this.guide = null
+    store.state.guides.collection = true
+    store.save()
+  },
 
   render(ctx) {
     const G = SM.G
@@ -74,6 +100,7 @@ const scene = {
         const row = Math.floor(i / 2)
         const x = pad + col * (cw + gap)
         const yy = y + row * (ch + gap)
+        if (i === 0) L.guideCard = { x, y: yy, w: cw, h: ch } // 首张卡位置（指引用）
         ctx.save()
         if (!unlocked) ctx.globalAlpha = 0.5
         ui.fillRR(ctx, x, yy, cw, ch, 14, 'rgba(255,255,255,0.06)')
@@ -136,6 +163,15 @@ const scene = {
 
     ctx.restore()
     this.sc.setMax(y, h)
+
+    // 首次进入指引（最上层）
+    if (this.guide) {
+      const steps = this.guideSteps()
+      const st = steps[this.guide.idx]
+      this.L.guideSkip = ui.drawGuide(ctx, w, h, {
+        text: st.text, rect: st.rect(), idx: this.guide.idx, total: steps.length, time: G.time
+      })
+    }
   },
 
   down(x, y) {
@@ -143,9 +179,30 @@ const scene = {
     this.press = { x, y }
   },
   move(x, y) {
+    if (this.guide) return
     this.sc.move(y)
   },
   up(x, y) {
+    // 首次进入指引：接管点击
+    if (this.guide) {
+      const scrolled = this.sc.moved
+      this.sc.up()
+      if (!scrolled) {
+        const start = this.press
+        this.press = null
+        if (start && Math.abs(x - start.x) <= 30 && Math.abs(y - start.y) <= 30) {
+          const L = this.L
+          const steps = this.guideSteps()
+          if (L && L.guideSkip && ui.hit(L.guideSkip, x, y)) {
+            this.finishGuide()
+          } else {
+            this.guide.idx++
+            if (this.guide.idx >= steps.length) this.finishGuide()
+          }
+        }
+      }
+      return
+    }
     const scrolled = this.sc.moved
     this.sc.up()
     if (scrolled) return

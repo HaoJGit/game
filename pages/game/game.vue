@@ -15,6 +15,9 @@
       </view>
     </view>
 
+    <!-- 今晚目标 -->
+    <view v-if="goal" class="goal-bar">今晚目标：{{ goal.text }} · 奖金 ¥{{ goal.bonus }}</view>
+
     <!-- 顾客队列 -->
     <view class="queue">
       <view v-if="customers.length === 0" class="queue-empty">路灯亮了，等客人上前……</view>
@@ -22,7 +25,7 @@
         v-for="c in customers"
         :key="c.uid"
         class="customer"
-        :class="{ leaving: c.leaving }"
+        :class="{ leaving: c.leaving, 'tut-target': tut.on && tutStep.target === 'customer' && c.uid === tutGuestUid }"
         @tap="serve(c)"
       >
         <view class="avatar" :style="{ background: c.def.face }">
@@ -67,13 +70,14 @@
             class="slot"
           >
             <!-- 空位：点击放肠 -->
-            <view v-if="!sg" class="empty-slot" @tap="placeSausage(i)">
+            <view v-if="!sg" class="empty-slot" :class="{ 'tut-target': tut.on && tutStep.target === 'empty' && i === 0 }" @tap="placeSausage(i)">
               <text class="empty-plus">＋</text>
             </view>
             <!-- 烤肠 -->
             <view
               v-else
               class="sausage-wrap"
+              :class="{ 'tut-target': tut.on && tutStep.target === 'sausage' && i === 0 }"
               @touchstart="onTouchStart($event, sg)"
               @touchend="onTouchEnd($event, sg)"
             >
@@ -108,7 +112,7 @@
     </view>
 
     <!-- 火候控制 -->
-    <view class="heat-row">
+    <view class="heat-row" :class="{ 'tut-target': tut.on && tutStep.target === 'heat' }">
       <view class="heat-label">火候</view>
       <slider
         class="heat-slider"
@@ -141,7 +145,7 @@
         <view class="bag-label">纸袋</view>
         <view v-for="p in bagParticles" :key="p.id" class="bag-particle" :style="{ background: p.color, left: p.x + '%' }"></view>
       </view>
-      <view class="bottles">
+      <view class="bottles" :class="{ 'tut-target': tut.on && tutStep.target === 'bottles' }">
         <view
           v-for="b in bottles"
           :key="b.id"
@@ -161,6 +165,17 @@
 
     <!-- 结算按钮 -->
     <view class="close-btn" @tap="confirmClose">收摊</view>
+
+    <!-- 新手引导 -->
+    <view v-if="tut.on" class="tut-capture" @tap="tutMiss"></view>
+    <view v-if="tut.on" class="tut-bubble" :class="{ shake: tutShake }" :style="{ top: tutStep.top }">
+      <view class="tut-text">{{ tutStep.text }}</view>
+      <view class="tut-actions">
+        <view v-if="tutStep.btn" class="tut-btn" @tap="tutNext">{{ tutStep.btn }}</view>
+        <view class="tut-skip" @tap="tutFinish">跳过引导</view>
+      </view>
+      <view v-if="tutStep.arrow" class="tut-arrow" :class="tutStep.arrow"></view>
+    </view>
   </view>
 </template>
 
@@ -168,11 +183,25 @@
 import {
   state, loadSave, save, grillSlots, sausagePrice, pricePatienceFactor,
   customerFlowMult, COST_PER_SAUSSAGE, SEASONINGS, CUSTOMERS, RECIPES,
-  customerUnlocked, checkUnlocks, checkStories, checkRecipes
+  customerUnlocked, checkUnlocks, checkStories, checkRecipes, nightGoal
 } from '../../common/store.js'
 import { play } from '../../common/audio.js'
 
 const NIGHT_LEN = 150 // 一晚时长（秒），18:00 出摊 02:00 收摊
+
+// 新手引导步骤：target=要高亮的区域，wait=通过条件（next=点按钮，其余=真实操作触发）
+const TUT_STEPS = [
+  { text: '欢迎回到 2010。这一世你欠着 20 万网贷——每一根烤肠，都是往岸上游的桨。先学会摆摊！', top: '32%', arrow: null, wait: 'next', btn: '开始学摆摊' },
+  { text: '铁板烧热了。点空位上的「＋」，进一根肠', target: 'empty', top: '64%', arrow: 'up', wait: 'place' },
+  { text: '拖动火候滑条，拉到 60 以上，火越大熟得越快', target: 'heat', top: '62%', arrow: 'up', wait: 'heat' },
+  { text: '盯着烤肠底下的火候条：绿色是生，变黄就是好了。变黄了我喊你', target: 'sausage', top: '64%', arrow: 'up', wait: 'cooked' },
+  { text: '底面熟了！在烤肠上左右划一下，翻面', target: 'sausage', top: '64%', arrow: 'up', wait: 'flip' },
+  { text: '再上下划一下，改刀——花刀熟得更快', target: 'sausage', top: '64%', arrow: 'up', wait: 'cut' },
+  { text: '等另一面也变黄后，点一下烤肠，装进纸袋', target: 'sausage', top: '64%', arrow: 'up', wait: 'pick' },
+  { text: '点「辣椒」瓶，给肠撒料', target: 'bottles', top: '54%', arrow: 'down', wait: 'topping' },
+  { text: '最后，点这位客人，把肠递给他！', target: 'customer', top: '34%', arrow: 'up', wait: 'serve' },
+  { text: '出摊成功！记住你的目标：还清 20 万。今晚客人就交给你了', top: '34%', arrow: null, wait: 'next', btn: '开始营业！' }
+]
 
 export default {
   data() {
@@ -188,6 +217,11 @@ export default {
       event: null,
       weather: '晴',
       weatherMult: 1,
+      goal: null,
+      tut: { on: false, step: 0 },
+      tutGuestUid: 0,
+      tutShake: false,
+      teachTimer: null,
       night: { revenue: 0, cost: 0, fines: 0, served: 0, perfect: 0, bad: 0 },
       elapsed: 0,
       spawnTimer: 3,
@@ -228,6 +262,9 @@ export default {
           active: this.held && this.held.toppings.includes(x.id)
         }
       })
+    },
+    tutStep() {
+      return TUT_STEPS[this.tut.step] || TUT_STEPS[0]
     }
   },
   onLoad() {
@@ -236,7 +273,11 @@ export default {
     this.initNight()
   },
   onShow() {
-    if (!this.timer) this.startLoop()
+    if (state.tutorialDone === false && !this.tut.on) {
+      this.startTutorial()
+    } else if (!this.timer) {
+      this.startLoop()
+    }
   },
   onHide() {
     this.stopLoop()
@@ -259,7 +300,62 @@ export default {
       else if (r < 0.85) { this.weather = '周末'; this.weatherMult = 1.45 }
       else { this.weather = '小雨'; this.weatherMult = 0.65 }
       this.night = { revenue: 0, cost: 0, fines: 0, served: 0, perfect: 0, bad: 0 }
-      this.emitNotice(`今夜天气：${this.weather}，出摊！`, 'good')
+      this.goal = nightGoal(this.s.day)
+      this.emitNotice(`今夜天气：${this.weather} · 目标：${this.goal.text}`, 'good')
+    },
+
+    // ---------- 新手引导 ----------
+    startTutorial() {
+      this.tut = { on: true, step: 0 }
+      // 教学客人：耐心无限，只教一次出餐
+      const def = CUSTOMERS.find(c => c.id === 'student')
+      this.tutGuestUid = this.uid++
+      this.customers = [{
+        uid: this.tutGuestUid,
+        def,
+        orderLeft: 1,
+        patience: 9999,
+        maxPatience: 9999,
+        leaving: false
+      }]
+      this.teachTimer = setInterval(this.teachTick, 100)
+    },
+    teachTick() {
+      const dt = 0.1
+      if (this.heat > 0) {
+        for (const sg of this.slots) {
+          if (!sg) continue
+          const rate = (this.heat / 100) * 22 * (1 + sg.cuts * 0.15) * dt
+          const key = sg.side === 0 ? 'a' : 'b'
+          sg[key] = Math.min(130, sg[key] + rate)
+        }
+      }
+      // 自动步：等底面烤熟
+      if (this.tutStep.wait === 'cooked') {
+        const sg = this.slots[0]
+        if (sg && this.bottomOf(sg) >= 45) this.tutNext()
+      }
+      this.spawnBubble()
+    },
+    tutNext() {
+      if (this.tut.step >= TUT_STEPS.length - 1) { this.tutFinish(); return }
+      this.tut.step++
+      play('flip')
+      uni.vibrateShort({ type: 'light' })
+    },
+    tutFinish() {
+      if (this.teachTimer) { clearInterval(this.teachTimer); this.teachTimer = null }
+      this.tut.on = false
+      this.customers = this.customers.filter(c => c.uid !== this.tutGuestUid)
+      state.tutorialDone = true
+      save()
+      this.spawnTimer = 2
+      this.startLoop()
+      this.emitNotice('路灯亮了，正式开张！', 'good')
+    },
+    tutMiss() {
+      this.tutShake = true
+      setTimeout(() => { this.tutShake = false }, 400)
     },
     startLoop() {
       this.stopLoop()
@@ -379,6 +475,7 @@ export default {
         toppings: []
       })
       play('place')
+      if (this.tut.on && this.tutStep.wait === 'place') this.tutNext()
     },
     onTouchStart(e, sg) {
       sg._tx = e.touches[0].clientX
@@ -405,22 +502,34 @@ export default {
       const b = sg.side === 0 ? sg.b : sg.a
       if (b > 100) this.emitNotice('翻晚了！糊了…', 'bad')
       else if (b >= 50 && b <= 95) this.emitNotice('滋啦——完美翻面', 'good')
+      if (this.tut.on && this.tutStep.wait === 'flip') this.tutNext()
     },
     cutSausage(sg) {
-      if (sg.cuts >= 3) { this.emitNotice('已经改了三刀了', 'bad'); return }
+      if (sg.cuts >= 3) {
+        if (this.tut.on && this.tutStep.wait === 'cut') this.tutNext()
+        else this.emitNotice('已经改了三刀了', 'bad')
+        return
+      }
       sg.cuts++
       play('cut')
       uni.vibrateShort({ type: 'light' })
       this.emitNotice('改刀，熟得更快', 'good')
+      if (this.tut.on && this.tutStep.wait === 'cut') this.tutNext()
     },
     // 点击 = 装袋（touchend 无位移时触发）
     pickUp(sg) {
+      // 引导：学会装袋那一步（index 6）之后才允许装袋
+      if (this.tut.on && this.tut.step < 6) {
+        this.emitNotice('先按箭头完成这一步哦', 'bad')
+        return
+      }
       if (this.held) { this.emitNotice('手里已经有一根了', 'bad'); return }
       const idx = this.slots.indexOf(sg)
       if (idx < 0) return
       this.slots.splice(idx, 1, null)
       this.held = sg
       play('place')
+      if (this.tut.on && this.tutStep.wait === 'pick') this.tutNext()
     },
 
     // ---------- 调料 ----------
@@ -433,6 +542,7 @@ export default {
       if (this.held.toppings.includes(b.id)) return
       this.held.toppings.push(b.id)
       play('season')
+      if (this.tut.on && this.tutStep.wait === 'topping') this.tutNext()
       // 袋口撒料粒子
       for (let i = 0; i < 8; i++) {
         const p = { id: this.uid++, color: b.color, x: 20 + Math.random() * 60 }
@@ -455,6 +565,10 @@ export default {
 
       if (burnt || raw) {
         this.held = null
+        if (this.tut.on) {
+          this.emitNotice(burnt ? '糊了…点空位再进一根，火别太大' : '还是生的…点空位再进一根，等火候条变黄', 'bad')
+          return
+        }
         c.leaving = true
         this.night.bad++
         this.emitNotice(burnt ? '烤糊了！客人摔脸走了' : '是生的！客人气走了', 'bad')
@@ -501,6 +615,13 @@ export default {
       }
       customerUnlocked(CUSTOMERS.find(x => x.id === c.def.id))
 
+      // 教学出餐：收摊客人，进入最后一步
+      if (this.tut.on) {
+        this.customers = this.customers.filter(x => x.uid !== c.uid)
+        this.tutNext()
+        return
+      }
+
       if (c.orderLeft <= 0) {
         c.leaving = true
         setTimeout(() => {
@@ -535,6 +656,10 @@ export default {
 
     // ---------- 结算 ----------
     confirmClose() {
+      if (this.tut.on) {
+        this.emitNotice('先跟完引导，老板娘看着你呢', 'bad')
+        return
+      }
       uni.showModal({
         title: '收摊？',
         content: '现在收摊会按当前流水结算，进入下一天。',
@@ -547,6 +672,20 @@ export default {
     },
     finishNight(partial) {
       this.stopLoop()
+      if (this.teachTimer) { clearInterval(this.teachTimer); this.teachTimer = null }
+
+      // 今晚小目标
+      let goalDone = false
+      const profit0 = this.night.revenue - this.night.cost - this.night.fines
+      if (this.goal) {
+        goalDone = this.goal.type === 'served'
+          ? this.night.served >= this.goal.n
+          : this.goal.type === 'perfect'
+            ? this.night.perfect >= this.goal.n
+            : profit0 >= this.goal.n
+        if (goalDone) this.s.money += this.goal.bonus
+      }
+
       const beforeStories = [...this.s.unlockedStories]
       const beforeCustomers = [...this.s.unlockedCustomers]
 
@@ -575,6 +714,7 @@ export default {
         perfect: this.night.perfect,
         bad: this.night.bad,
         profit,
+        goal: this.goal ? { ...this.goal, done: goalDone } : null,
         newStory: newStory || null,
         newCustomers: newCustomers || []
       }
@@ -621,6 +761,7 @@ export default {
     },
     onHeatChange(e) {
       this.heat = e.detail.value
+      if (this.tut.on && this.tutStep.wait === 'heat' && this.heat >= 60) this.tutNext()
     },
     spawnBubble() {
       const cooking = this.heat > 0 && this.slots.some(x => x)
@@ -1065,4 +1206,75 @@ export default {
   border-radius: 40rpx;
 }
 .close-btn:active { background: rgba(255,90,60,0.4); }
+
+/* ---------- 今晚目标 ---------- */
+.goal-bar {
+  margin-top: 12rpx;
+  font-size: 22rpx;
+  color: #ffd97a;
+  background: rgba(255, 201, 60, 0.1);
+  border: 1rpx dashed rgba(255, 201, 60, 0.4);
+  border-radius: 10rpx;
+  padding: 8rpx 16rpx;
+  text-align: center;
+}
+
+/* ---------- 新手引导 ---------- */
+.tut-capture {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 900;
+  background: rgba(5, 4, 10, 0.55);
+}
+.tut-bubble {
+  position: fixed;
+  left: 40rpx; right: 40rpx;
+  z-index: 920;
+  background: linear-gradient(180deg, #2b2338, #1c1726);
+  border: 2rpx solid #ffc93c;
+  border-radius: 18rpx;
+  padding: 26rpx 26rpx 20rpx;
+  box-shadow: 0 12rpx 40rpx rgba(0,0,0,0.6);
+  text-align: center;
+  animation: tutPop 0.3s ease;
+}
+.tut-text { font-size: 28rpx; line-height: 1.8; color: #fff; font-weight: 600; }
+.tut-actions { margin-top: 18rpx; display: flex; align-items: center; justify-content: center; gap: 26rpx; }
+.tut-btn {
+  background: linear-gradient(180deg, #ff5a3c, #d92b1f);
+  color: #fff;
+  font-size: 28rpx;
+  font-weight: 800;
+  padding: 14rpx 46rpx;
+  border-radius: 34rpx;
+}
+.tut-skip { font-size: 22rpx; color: #8a7f95; padding: 10rpx 0; }
+.tut-arrow {
+  position: absolute;
+  left: 50%;
+  margin-left: -16rpx;
+  width: 0; height: 0;
+  border-left: 16rpx solid transparent;
+  border-right: 16rpx solid transparent;
+  animation: bob 0.8s infinite alternate;
+}
+.tut-arrow.down { bottom: -22rpx; border-top: 22rpx solid #ffc93c; }
+.tut-arrow.up { top: -22rpx; border-bottom: 22rpx solid #ffc93c; }
+.tut-bubble.shake { animation: tutShake 0.4s ease; }
+@keyframes tutPop { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
+@keyframes tutShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-10rpx); }
+  75% { transform: translateX(10rpx); }
+}
+@keyframes bob { from { transform: translateY(0); } to { transform: translateY(8rpx); } }
+.tut-target {
+  position: relative;
+  z-index: 910;
+  animation: tutGlow 0.9s infinite alternate;
+}
+@keyframes tutGlow {
+  from { box-shadow: 0 0 0 4rpx rgba(255, 201, 60, 0.5); }
+  to { box-shadow: 0 0 0 10rpx rgba(255, 201, 60, 0.9), 0 0 30rpx rgba(255, 201, 60, 0.6); }
+}
 </style>

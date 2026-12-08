@@ -24,7 +24,26 @@
 
       <view  class="prologue">
         <view v-if="s.day === 1 && s.nights === 0">闹钟没响，你睁眼还在 2010 年的出租屋里。口袋里只剩 100 块，
-        楼下停着舅公留下的破三轮。今晚，就出摊吧。</view> 
+        楼下停着舅公留下的破三轮。前世欠下的 20 万网贷，今晚开始，一根一根肠还。</view>
+      </view>
+
+      <!-- 前世债务（主线目标） -->
+      <view class="debt-card" :class="{ free: debtLeft <= 0 }">
+        <view class="debt-head">
+          <view class="debt-title">前世债务 · 20 万</view>
+          <view class="debt-stage">{{ debtLeft <= 0 ? '已还清' : '还款进度 第 ' + (s.debt.tier + 1) + ' / ' + debtTiers.length + ' 期' }}</view>
+        </view>
+        <view class="debt-track">
+          <view class="debt-fill" :style="{ width: debtPct + '%' }"></view>
+        </view>
+        <view class="debt-sub">
+          <text>已还 ¥{{ Math.round(s.debt.paid) }} / ¥{{ debtTotal }}</text>
+          <text v-if="debtLeft > 0">还差 ¥{{ Math.round(debtLeft) }}</text>
+          <text v-else>真结局已达成</text>
+        </view>
+        <view v-if="debtLeft > 0 && nextTier" class="debt-btn" :class="{ disabled: s.money < nextTier.amount }" @tap="onPayDebt">
+          还第 {{ s.debt.tier + 1 }} 期 ¥{{ nextTier.amount }} · 过一关看一段剧情
+        </view>
       </view>
 
       <view class="menu">
@@ -55,18 +74,29 @@
 </template>
 
 <script>
-import { state, loadSave, save, sausagePrice, ACHIEVEMENTS, checkUnlocks, checkStories, resetSave } from '../../common/store.js'
+import { state, loadSave, save, sausagePrice, ACHIEVEMENTS, checkUnlocks, checkStories, resetSave, DEBT_TOTAL, DEBT_TIERS, payDebtTier } from '../../common/store.js'
 
 export default {
   data() {
     return {
       s: state,
-      showProgress: false
+      showProgress: false,
+      debtTotal: DEBT_TOTAL,
+      debtTiers: DEBT_TIERS
     }
   },
   computed: {
     price() {
       return sausagePrice()
+    },
+    nextTier() {
+      return DEBT_TIERS[this.s.debt.tier] || null
+    },
+    debtLeft() {
+      return DEBT_TOTAL - this.s.debt.paid
+    },
+    debtPct() {
+      return Math.min(100, Math.round((this.s.debt.paid / DEBT_TOTAL) * 100))
     },
     achievements() {
       return ACHIEVEMENTS.map(a => ({ ...a, done: a.check(this.s) }))
@@ -81,6 +111,33 @@ export default {
   methods: {
     go(url) {
       uni.navigateTo({ url })
+    },
+    onPayDebt() {
+      const t = DEBT_TIERS[this.s.debt.tier]
+      if (!t) return
+      if (this.s.money < t.amount) {
+        uni.showToast({ title: '余额不够，再摆几晚摊', icon: 'none' })
+        return
+      }
+      uni.showModal({
+        title: '还债',
+        content: `拿出 ${t.amount} 元还第 ${this.s.debt.tier + 1} 期？还完手头就紧了。`,
+        confirmText: '还债',
+        confirmColor: '#ffc93c',
+        success: (r) => {
+          if (!r.confirm) return
+          const tier = payDebtTier()
+          if (tier) {
+            uni.showModal({
+              title: tier.title,
+              content: `${tier.text}\n\n还清奖励 +${tier.reward} 元`,
+              showCancel: false,
+              confirmText: '挺好的',
+              confirmColor: '#ffc93c'
+            })
+          }
+        }
+      })
     },
     startNight() {
       uni.navigateTo({ url: '/pages/game/game' })
@@ -217,7 +274,51 @@ export default {
   border-left: 6rpx solid #ffc93c;
   border-radius: 8rpx;
   padding: 18rpx 22rpx;
+  width: 100%;
 }
+.debt-card {
+  margin-top: 26rpx;
+  width: 100%;
+  background: rgba(20, 16, 28, 0.75);
+  border: 1rpx solid rgba(255, 122, 106, 0.45);
+  border-radius: 14rpx;
+  padding: 22rpx 24rpx;
+}
+.debt-card.free { border-color: rgba(127, 224, 160, 0.55); }
+.debt-head { display: flex; justify-content: space-between; align-items: baseline; }
+.debt-title { font-size: 28rpx; font-weight: 800; color: #ff9a8a; }
+.debt-stage { font-size: 22rpx; color: #b7a9c4; }
+.debt-track {
+  margin-top: 16rpx;
+  height: 18rpx;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 9rpx;
+  overflow: hidden;
+}
+.debt-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff5a3c, #ffc93c);
+  transition: width 0.5s ease;
+}
+.debt-sub {
+  margin-top: 12rpx;
+  display: flex;
+  justify-content: space-between;
+  font-size: 22rpx;
+  color: #9d92a8;
+}
+.debt-btn {
+  margin-top: 18rpx;
+  text-align: center;
+  background: linear-gradient(180deg, #ff5a3c, #d92b1f);
+  color: #fff;
+  font-size: 26rpx;
+  font-weight: 800;
+  padding: 18rpx 0;
+  border-radius: 12rpx;
+}
+.debt-btn.disabled { background: #4a4055; color: #9d92a8; }
+.debt-btn:active { transform: scale(0.98); }
 .menu {
   margin-top: 40rpx;
   width: 100%;

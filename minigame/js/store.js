@@ -28,6 +28,9 @@ const defaults = () => ({
   costCut: 0,                   // 进货成本减免
   challengeWins: 0,             // 爆辣挑战成功（赔钱赚名声）次数
   spiceUnlocked: false,         // 爆辣挑战资格（商店花100元解锁）
+  tutorialDone: false,          // 是否完成新手引导
+  guides: { menu: false, shop: false, collection: false }, // 各页首次指引
+  debt: { paid: 0, tier: 0 },   // 前世债务：已还金额 / 当前第几期
   lastNight: null
 })
 
@@ -222,7 +225,7 @@ const RECIPES = [
 
 // ---------- 剧情碎片 ----------
 const STORIES = [
-  { id: 1, day: 2, title: '碎片一 · 债', text: '前世你欠了网贷 12 万，催收电话打到爸妈手机上。这一世，你只想一根一根肠，把钱挣干净。' },
+  { id: 1, day: 2, title: '碎片一 · 债', text: '前世你欠了网贷 20 万，催收电话打到爸妈手机上。这一世，你只想一根一根肠，把钱挣干净。' },
   { id: 2, day: 4, title: '碎片二 · 摊', text: '这个三轮车是舅公传给你的。他说：夜市不骗肯站住的人。车把上还刻着 2008。' },
   { id: 3, day: 6, title: '碎片三 · 人', text: '你记得前世有个女孩每晚都来买两根，从不加辣。后来她再也没来过。这一世你想问问她名字。' },
   { id: 4, day: 8, title: '碎片四 · 竞争', text: '街尾老刘的烤肠摊下个月要改成炸串。夜市的江湖，比你想象的凉薄。' },
@@ -391,6 +394,66 @@ function effectiveCost() {
   return Math.max(0.3, COST_PER_SAUSSAGE - state.costCut)
 }
 
+// ---------- 还债主线（前世网贷 20 万，游戏内 1 元 = 10 元债，总债务 20000） ----------
+const DEBT_TOTAL = 20000
+
+const DEBT_TIERS = [
+  {
+    amount: 1000, reward: 150, title: '第 1 期 · 第一笔',
+    text: '还清第一笔，催收电话安静了一整天。楼下健身房老板订了五十根加班肠，150 元定金已经打到你卡上。'
+  },
+  {
+    amount: 2000, reward: 250, title: '第 2 期 · 电话少了',
+    text: '你给爸妈转了这一世的第一笔钱，备注：儿子挺好的，别担心。代驾群的老陈把你拉进了夜市互助群。'
+  },
+  {
+    amount: 3000, reward: 400, title: '第 3 期 · 新链条',
+    text: '舅公的三轮车换了新链条，骑起来咯吱声轻了。舅公在电话里说：车是旧的，人是新的。'
+  },
+  {
+    amount: 4000, reward: 600, title: '第 4 期 · 她的名字',
+    text: '那个每晚买两根、从不加辣的女孩，你终于问到了她的名字。她说：你的肠，比别家的干净。'
+  },
+  {
+    amount: 5000, reward: 900, title: '第 5 期 · 街坊',
+    text: '老刘的炸串摊开张了，开张那天他送了你一把新竹签。夜市的江湖，好像也没那么凉薄。'
+  },
+  {
+    amount: 5000, reward: 1500, title: '终章 · 无债一身轻',
+    text: '20 万，一根肠一根肠地还完了。原来重生不是让你暴富——是让你把欠下的，一口一口还回去。这一世，你站住了。'
+  }
+]
+
+// 还当前一期债：成功返回该期剧情对象，钱不够返回 null
+function payDebtTier() {
+  const t = DEBT_TIERS[state.debt.tier]
+  if (!t || state.money < t.amount) return null
+  state.money -= t.amount
+  state.debt.paid += t.amount
+  state.debt.tier++
+  state.money += t.reward
+  save()
+  return t
+}
+
+// ---------- 每晚小目标（开局随机一个，达成发奖金） ----------
+function nightGoal(day) {
+  const r = Math.random()
+  let g
+  if (r < 0.4) {
+    const n = Math.min(24, 6 + Math.floor(day * 1.2) + Math.floor(Math.random() * 4))
+    g = { type: 'served', n, text: '今晚卖出 ' + n + ' 根' }
+  } else if (r < 0.7) {
+    const n = Math.min(9, 2 + Math.floor(day * 0.5) + Math.floor(Math.random() * 2))
+    g = { type: 'perfect', n, text: '烤出 ' + n + ' 根脆皮完美' }
+  } else {
+    const n = Math.min(320, 50 + day * 12 + Math.floor(Math.random() * 30))
+    g = { type: 'profit', n, text: '今晚净利达到 ' + n + ' 元' }
+  }
+  g.bonus = g.type === 'served' ? Math.round(g.n * 2) : g.type === 'perfect' ? Math.round(g.n * 5) : Math.round(g.n * 0.3)
+  return g
+}
+
 // ---------- 夜市进度（成就） ----------
 const ACHIEVEMENTS = [
   { id: 'a1', name: '第一桶金', desc: '累计利润 500 元', check: s => s.totalProfit >= 500 },
@@ -400,7 +463,8 @@ const ACHIEVEMENTS = [
   { id: 'a5', name: '五料齐全', desc: '解锁全部调料', check: s => s.seasonings.length >= 5 },
   { id: 'a6', name: '图鉴大师', desc: '解锁全部顾客', check: s => s.unlockedCustomers.length >= CUSTOMERS.length },
   { id: 'a7', name: '记忆完整', desc: '解锁全部剧情碎片', check: s => s.unlockedStories.length >= STORIES.length },
-  { id: 'a8', name: '爆辣赌徒', desc: '让顾客挑战爆辣成功（赔钱赚名声）', check: s => s.challengeWins >= 1 }
+  { id: 'a8', name: '爆辣赌徒', desc: '让顾客挑战爆辣成功（赔钱赚名声）', check: s => s.challengeWins >= 1 },
+  { id: 'a9', name: '无债一身轻', desc: '还清全部前世债务', check: s => s.debt && s.debt.paid >= DEBT_TOTAL }
 ]
 
 module.exports = {
@@ -416,5 +480,6 @@ module.exports = {
   RESEARCH, doResearch, hasResearch, pickFlavor,
   EVENTS, applyEventEffect, pickEvent,
   qualityMult, effectiveCost,
+  DEBT_TOTAL, DEBT_TIERS, payDebtTier, nightGoal,
   ACHIEVEMENTS
 }

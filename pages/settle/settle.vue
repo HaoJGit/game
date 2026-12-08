@@ -13,6 +13,7 @@
         <view class="row"><text>进货成本</text><text class="val bad">-{{ fmt(n.cost) }} 元</text></view>
         <view class="row"><text>罚款</text><text class="val bad">-{{ fmt(n.fines) }} 元</text></view>
         <view class="row" v-if="n.bad > 0"><text>差评</text><text class="val bad">{{ n.bad }} 个</text></view>
+        <view class="row" v-if="n.goal"><text>今晚目标</text><text class="val" :class="n.goal.done ? 'good' : 'bad'">{{ goalText }}</text></view>
         <view class="row total">
           <text>净利</text>
           <text class="val profit">{{ n.profit >= 0 ? '+' : '' }}{{ fmt(n.profit) }} 元</text>
@@ -25,6 +26,8 @@
       <view class="rating-text">{{ ratingText }}</view>
 
       <view class="balance">余额 {{ fmt(s.money) }} 元 · 第 {{ s.day }} 天</view>
+      <view class="debt-hint" v-if="debtLeft > 0">债务还剩 ¥{{ Math.round(debtLeft) }} · 下期要还 ¥{{ nextAmount }}</view>
+      <view class="debt-hint done" v-else>债务已还清 · 真结局达成</view>
     </view>
 
     <!-- 剧情碎片 -->
@@ -54,7 +57,7 @@
 </template>
 
 <script>
-import { state, STORIES, CUSTOMERS } from '../../common/store.js'
+import { state, STORIES, CUSTOMERS, DEBT_TOTAL, DEBT_TIERS } from '../../common/store.js'
 
 export default {
   data() {
@@ -67,6 +70,18 @@ export default {
     story() {
       if (!this.n.newStory) return null
       return STORIES.find(x => x.id === this.n.newStory) || null
+    },
+    goalText() {
+      const g = this.n.goal
+      if (!g) return ''
+      return g.done ? `达成！奖金 +${g.bonus} 元` : `未达成 · ${g.text}`
+    },
+    debtLeft() {
+      return DEBT_TOTAL - this.s.debt.paid
+    },
+    nextAmount() {
+      const t = DEBT_TIERS[this.s.debt.tier]
+      return t ? t.amount : 0
     },
     stars() {
       if (this.n.served === 0) return 1
@@ -155,6 +170,12 @@ export default {
 .star.on { color: #ffc93c; text-shadow: 0 0 16rpx rgba(255,201,60,0.6); }
 .rating-text { margin-top: 8rpx; font-size: 25rpx; color: #ffd97a; }
 .balance { margin-top: 18rpx; font-size: 24rpx; color: #9d92a8; }
+.debt-hint {
+  margin-top: 8rpx;
+  font-size: 23rpx;
+  color: #ff9a8a;
+}
+.debt-hint.done { color: #7fe0a0; }
 
 .story {
   background: linear-gradient(135deg, rgba(60, 34, 60, 0.9), rgba(24, 18, 34, 0.95));

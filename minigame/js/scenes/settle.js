@@ -46,10 +46,6 @@ const scene = {
     y += 26
 
     // 结算卡
-    const cardH = 76 + 34 * 8 + 66
-    ui.fillRR(ctx, pad, y, w - pad * 2, cardH, 16, 'rgba(20,16,28,0.88)')
-    ui.strokeRR(ctx, pad, y, w - pad * 2, cardH, 16, 'rgba(255,201,60,0.35)', 1)
-
     const rows = [
       ['卖出', n.served + ' 根', ui.PAL.text],
       ['其中脆皮完美', n.perfect + ' 根', ui.PAL.green],
@@ -60,6 +56,11 @@ const scene = {
     if (n.bad > 0) rows.push(['差评', n.bad + ' 个', '#ff7a6a'])
     if (n.bets > 0) rows.push(['爆辣赌注', '-' + fmt(n.bets) + ' 元', '#ff7a6a'])
     if (n.bonus > 0) rows.push(['意外之财', '+' + fmt(n.bonus) + ' 元', ui.PAL.green])
+    if (n.goal) rows.push(['今晚目标', n.goal.done ? '达成！奖金 +' + n.goal.bonus + ' 元' : '未达成 · ' + n.goal.text,
+      n.goal.done ? ui.PAL.green : '#ff7a6a'])
+    const cardH = 76 + 34 * rows.length + 66
+    ui.fillRR(ctx, pad, y, w - pad * 2, cardH, 16, 'rgba(20,16,28,0.88)')
+    ui.strokeRR(ctx, pad, y, w - pad * 2, cardH, 16, 'rgba(255,201,60,0.35)', 1)
 
     let ry = y + 34
     for (const r of rows) {
@@ -108,7 +109,20 @@ const scene = {
 
     ui.text(ctx, '余额 ' + fmt(store.state.money) + ' 元 · 第 ' + store.state.day + ' 天',
       w / 2, y + 8, { size: 13, color: ui.PAL.gray, align: 'center' })
-    y += 34
+    y += 30
+
+    // 还债进度提示（主线）
+    const debtLeft = store.DEBT_TOTAL - store.state.debt.paid
+    if (debtLeft > 0) {
+      const nt = store.DEBT_TIERS[store.state.debt.tier]
+      ui.text(ctx, '债务还剩 ¥' + Math.round(debtLeft) + (nt ? ' · 下期要还 ¥' + nt.amount : ''),
+        w / 2, y + 6, { size: 13, color: '#ff9a8a', align: 'center' })
+    } else {
+      ui.text(ctx, '债务已还清 · 真结局达成', w / 2, y + 6, {
+        size: 13, weight: 'bold', color: ui.PAL.green, align: 'center'
+      })
+    }
+    y += 28
 
     // 剧情碎片
     if (n.newStory) {

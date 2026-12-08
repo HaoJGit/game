@@ -522,10 +522,71 @@ function drawFace(ctx, def, cx, cy, r, opt) {
   ctx.restore()
 }
 
+// ---------- 首次进入指引浮层（子页通用） ----------
+// o: { text, rect?, idx, total, time }；rect 为屏幕坐标（可空）
+// 返回「跳过指引」按钮矩形（由场景存到 L 里供 up() 命中）
+function drawGuide(ctx, w, h, o) {
+  ctx.save()
+  ctx.fillStyle = 'rgba(5,4,10,0.55)'
+  ctx.fillRect(0, 0, w, h)
+  // 目标高亮圈
+  if (o.rect) {
+    const pulse = 3 + Math.sin(o.time * 6) * 2
+    ctx.shadowColor = 'rgba(255,201,60,0.9)'
+    ctx.shadowBlur = 16
+    strokeRR(ctx, o.rect.x - pulse, o.rect.y - pulse, o.rect.w + pulse * 2, o.rect.h + pulse * 2, 16, '#ffd97a', 3)
+    ctx.shadowBlur = 0
+  }
+  // 气泡
+  const pad = 14
+  const bw = w - pad * 2
+  const lines = wrapLines(ctx, o.text, bw - 28, 14)
+  const bh = 46 + lines.length * 22 + 26
+  let by = h * 0.42
+  if (o.rect) {
+    by = (o.rect.y + o.rect.h / 2) > h * 0.55 ? h * 0.14 : h * 0.46
+    if (by + bh > h - 40) by = Math.max(8, h - 40 - bh)
+  }
+  fillRR(ctx, pad, by, bw, bh, 14, 'rgba(28,23,38,0.96)')
+  strokeRR(ctx, pad, by, bw, bh, 14, 'rgba(255,201,60,0.75)', 1.5)
+  lines.forEach((ln, i) => {
+    text(ctx, ln, pad + 14, by + 20 + i * 22, { size: 14, color: '#efe6f5' })
+  })
+  const footY = by + bh - 18
+  text(ctx, '指引 ' + (o.idx + 1) + '/' + o.total, pad + 14, footY, {
+    size: 11, color: PAL.dim, baseline: 'middle'
+  })
+  const skipR = { x: pad + bw - 102, y: footY - 12, w: 90, h: 24 }
+  button(ctx, skipR.x, skipR.y, skipR.w, skipR.h, '跳过指引', {
+    bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: PAL.dim, size: 12, weight: 'normal', radius: 12
+  })
+  text(ctx, '轻点任意处继续', pad + bw / 2 - 8, footY, {
+    size: 12, weight: 'bold', color: PAL.gold, align: 'center', baseline: 'middle'
+  })
+  // 指向箭头
+  if (o.rect) {
+    const below = o.rect.y + o.rect.h / 2 > by + bh
+    const ay = (below ? by + bh + 2 : by - 26) + Math.sin(o.time * 8) * 3
+    const cx = w / 2
+    ctx.fillStyle = '#ffd97a'
+    ctx.beginPath()
+    if (below) {
+      ctx.moveTo(cx - 10, ay); ctx.lineTo(cx + 10, ay); ctx.lineTo(cx, ay + 14)
+    } else {
+      ctx.moveTo(cx - 10, ay + 14); ctx.lineTo(cx + 10, ay + 14); ctx.lineTo(cx, ay)
+    }
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.restore()
+  return skipR
+}
+
 module.exports = {
   FONT, PAL,
   roundRect, fillRR, strokeRR, setFont, text, wrapLines,
   hit, bg, lamp, button, bar, drawFace,
   Scroller,
-  modalLayout, drawModal, modalTouch
+  modalLayout, drawModal, modalTouch,
+  drawGuide
 }

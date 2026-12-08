@@ -13,9 +13,37 @@ const scene = {
   enter() {
     this.sc.off = 0
     this.press = null
+    this.guide = !store.state.guides.shop ? { idx: 0 } : null
   },
   update() {},
   leave() {},
+
+  // 首次进入指引
+  guideSteps() {
+    const self = this
+    return [
+      {
+        text: '装备升级花的是辛苦钱：招牌加宽「时机黄区」更容易踩中；提价延长撒料子弹时间；换不锈钢餐车加队列和烤糊宽限。',
+        rect() {
+          return self.L && self.L.guideUp && {
+            x: self.L.guideUp.x, y: self.L.guideUp.y + self.sc.off,
+            w: self.L.guideUp.w, h: self.L.guideUp.h
+          }
+        }
+      },
+      {
+        text: '调料摊：解锁的调料越多，撒料附加费越高，每单更值钱；奇葩肠摊：解锁「奇葩肠」后摆摊时随机刷出，撒料收入成倍翻！'
+      },
+      {
+        text: '「今晚准备」：打扫加进货能白嫖品质加成；「爆辣资格」解锁后可接挑战单赢大额奖金。买完回首页还债！'
+      }
+    ]
+  },
+  finishGuide() {
+    this.guide = null
+    store.state.guides.shop = true
+    store.save()
+  },
 
   render(ctx) {
     const G = SM.G
@@ -69,6 +97,7 @@ const scene = {
 
     ui.text(ctx, '装 备 升 级', pad, y, { size: 16, weight: 'bold', color: ui.PAL.gold })
     y += 18
+    L.guideUp = { x: pad, y, w: w - pad * 2, h: 132 } // 首张升级卡位置（指引用）
 
     for (const u of store.UPGRADES) {
       const lv = store.state.upgrades[u.id]
@@ -228,6 +257,15 @@ const scene = {
 
     ctx.restore()
     this.sc.setMax(y, h)
+
+    // 首次进入指引（最上层）
+    if (this.guide) {
+      const steps = this.guideSteps()
+      const st = steps[this.guide.idx]
+      this.L.guideSkip = ui.drawGuide(ctx, w, h, {
+        text: st.text, rect: st.rect(), idx: this.guide.idx, total: steps.length, time: G.time
+      })
+    }
   },
 
   down(x, y) {
@@ -235,9 +273,30 @@ const scene = {
     this.press = { x, y }
   },
   move(x, y) {
+    if (this.guide) return
     this.sc.move(y)
   },
   up(x, y) {
+    // 首次进入指引：接管点击
+    if (this.guide) {
+      const scrolled = this.sc.moved
+      this.sc.up()
+      if (!scrolled) {
+        const start = this.press
+        this.press = null
+        if (start && Math.abs(x - start.x) <= 30 && Math.abs(y - start.y) <= 30) {
+          const L = this.L
+          const steps = this.guideSteps()
+          if (L && L.guideSkip && ui.hit(L.guideSkip, x, y)) {
+            this.finishGuide()
+          } else {
+            this.guide.idx++
+            if (this.guide.idx >= steps.length) this.finishGuide()
+          }
+        }
+      }
+      return
+    }
     const scrolled = this.sc.moved
     this.sc.up()
     if (scrolled) return
