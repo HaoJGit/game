@@ -241,10 +241,291 @@ function modalTouch(m, L, x, y) {
   return null
 }
 
+// 顾客差异化头像：按 def.look（发型/眼睛/嘴/配饰）绘制，内部自带圆形裁剪
+// opt.skipMouth=true 时留白给调用方画表情嘴（如耐心嘴）
+function drawFace(ctx, def, cx, cy, r, opt) {
+  opt = opt || {}
+  const look = def.look || {}
+  const PI = Math.PI
+  const hs = look.hair || 'short'
+  const es = look.eyes || 'dot'
+  const ms = look.mouth || 'smile'
+  const ex = look.ex || []
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, PI * 2)
+  ctx.clip()
+
+  // 脸
+  ctx.fillStyle = def.face
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+
+  // ---------- 头发 / 帽子 ----------
+  ctx.fillStyle = def.hair
+  if (hs === 'short') {
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.15, r, PI, 0); ctx.fill()
+  } else if (hs === 'flat') {
+    // 平头
+    fillRR(ctx, cx - r * 0.88, cy - r, r * 1.76, r * 0.66, r * 0.22, def.hair)
+  } else if (hs === 'curly') {
+    // 卷发
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.08, r, PI, 0); ctx.fill()
+    for (let k = 0; k < 5; k++) {
+      const a = PI + (k + 0.5) * (PI / 5)
+      ctx.beginPath()
+      ctx.arc(cx + Math.cos(a) * r * 0.7, cy + Math.sin(a) * r * 0.7, r * 0.3, 0, PI * 2)
+      ctx.fill()
+    }
+  } else if (hs === 'messy') {
+    // 乱发：碎发翘起
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.1, r, PI, 0); ctx.fill()
+    ctx.beginPath()
+    for (let k = -1; k <= 1; k++) {
+      const bx = cx + k * r * 0.5
+      ctx.moveTo(bx - r * 0.22, cy - r * 0.6)
+      ctx.lineTo(bx, cy - r * (k === 0 ? 1.08 : 0.98))
+      ctx.lineTo(bx + r * 0.22, cy - r * 0.6)
+    }
+    ctx.fill()
+  } else if (hs === 'hood') {
+    // 连帽卫衣
+    ctx.fillStyle = look.hoodCol || '#3f5170'
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, PI * 2); ctx.fill()
+    ctx.fillStyle = def.face
+    ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.08, r * 0.68, r * 0.78, 0, 0, PI * 2); ctx.fill()
+    ctx.fillStyle = def.hair
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.08, r * 0.66, PI, 0); ctx.fill()
+  } else if (hs === 'cap') {
+    // 棒球帽
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.18, r, PI, 0); ctx.fill()
+    ctx.fillStyle = look.hatCol || '#2d6cb5'
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.16, r * 0.96, PI, 0); ctx.fill()
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'
+    ctx.beginPath(); ctx.ellipse(cx + r * 0.64, cy - r * 0.2, r * 0.5, r * 0.14, 0, 0, PI * 2); ctx.fill()
+  } else if (hs === 'band') {
+    // 红头带
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.15, r, PI, 0); ctx.fill()
+    ctx.fillStyle = look.bandCol || '#d21f10'
+    ctx.fillRect(cx - r, cy - r * 0.5, r * 2, r * 0.26)
+    ctx.beginPath()
+    ctx.moveTo(cx + r * 0.8, cy - r * 0.42)
+    ctx.lineTo(cx + r * 1.2, cy - r * 0.62)
+    ctx.lineTo(cx + r * 1.05, cy - r * 0.26)
+    ctx.closePath(); ctx.fill()
+  } else if (hs === 'bangs') {
+    // 齐刘海
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.12, r, PI, 0); ctx.fill()
+    ctx.fillRect(cx - r, cy - r * 0.52, r * 2, r * 0.28)
+    ctx.fillStyle = def.face
+    for (let k = -1; k <= 1; k++) {
+      ctx.beginPath()
+      ctx.moveTo(cx + k * r * 0.42 - r * 0.1, cy - r * 0.26)
+      ctx.lineTo(cx + k * r * 0.42, cy - r * 0.1)
+      ctx.lineTo(cx + k * r * 0.42 + r * 0.1, cy - r * 0.26)
+      ctx.closePath(); ctx.fill()
+    }
+  } else if (hs === 'slick') {
+    // 背头侧分
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.16, r, PI * 1.02, PI * 1.98); ctx.fill()
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)'
+    ctx.lineWidth = Math.max(1, r * 0.07)
+    ctx.beginPath()
+    ctx.moveTo(cx - r * 0.35, cy - r * 0.9)
+    ctx.lineTo(cx + r * 0.1, cy - r * 0.35)
+    ctx.stroke()
+  }
+
+  // ---------- 眼睛 ----------
+  const ey = cy + r * 0.08
+  const exd = r * 0.36
+  if (es === 'dot') {
+    ctx.fillStyle = '#1d1512'
+    ctx.beginPath()
+    ctx.arc(cx - exd, ey, r * 0.11, 0, PI * 2)
+    ctx.arc(cx + exd, ey, r * 0.11, 0, PI * 2)
+    ctx.fill()
+  } else if (es === 'big') {
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = '#fff'
+      ctx.beginPath(); ctx.arc(cx + s * exd, ey, r * 0.19, 0, PI * 2); ctx.fill()
+      ctx.fillStyle = '#1d1512'
+      ctx.beginPath(); ctx.arc(cx + s * exd, ey + r * 0.03, r * 0.1, 0, PI * 2); ctx.fill()
+    }
+  } else if (es === 'tired') {
+    ctx.fillStyle = '#1d1512'
+    ctx.beginPath()
+    ctx.arc(cx - exd, ey, r * 0.1, 0, PI * 2)
+    ctx.arc(cx + exd, ey, r * 0.1, 0, PI * 2)
+    ctx.fill()
+    // 黑眼圈
+    ctx.fillStyle = 'rgba(90,70,110,0.4)'
+    ctx.beginPath()
+    ctx.ellipse(cx - exd, ey + r * 0.2, r * 0.17, r * 0.08, 0, 0, PI * 2)
+    ctx.ellipse(cx + exd, ey + r * 0.2, r * 0.17, r * 0.08, 0, 0, PI * 2)
+    ctx.fill()
+  } else if (es === 'line') {
+    // 醉眼（闭着）
+    ctx.strokeStyle = '#3a2a20'
+    ctx.lineWidth = Math.max(1.5, r * 0.08)
+    ctx.lineCap = 'round'
+    for (const s of [-1, 1]) {
+      ctx.beginPath()
+      ctx.moveTo(cx + s * exd - r * 0.14, ey)
+      ctx.lineTo(cx + s * exd + r * 0.14, ey + r * 0.04)
+      ctx.stroke()
+    }
+  } else if (es === 'glasses') {
+    ctx.strokeStyle = '#1a1a1a'
+    ctx.lineWidth = Math.max(1.5, r * 0.08)
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.arc(cx + s * exd, ey, r * 0.24, 0, PI * 2); ctx.stroke()
+    }
+    ctx.beginPath()
+    ctx.moveTo(cx - exd + r * 0.24, ey); ctx.lineTo(cx + exd - r * 0.24, ey)
+    ctx.stroke()
+    ctx.fillStyle = '#1d1512'
+    ctx.beginPath()
+    ctx.arc(cx - exd, ey, r * 0.08, 0, PI * 2)
+    ctx.arc(cx + exd, ey, r * 0.08, 0, PI * 2)
+    ctx.fill()
+  } else if (es === 'shades') {
+    fillRR(ctx, cx - r * 0.6, ey - r * 0.14, r * 1.2, r * 0.3, r * 0.1, '#141414')
+    ctx.fillStyle = 'rgba(255,255,255,0.3)'
+    ctx.beginPath()
+    ctx.moveTo(cx - r * 0.45, ey + r * 0.1)
+    ctx.lineTo(cx - r * 0.15, ey - r * 0.1)
+    ctx.lineTo(cx - r * 0.05, ey - r * 0.1)
+    ctx.lineTo(cx - r * 0.35, ey + r * 0.1)
+    ctx.closePath(); ctx.fill()
+  } else if (es === 'brow') {
+    ctx.fillStyle = '#1d1512'
+    ctx.beginPath()
+    ctx.arc(cx - exd, ey, r * 0.1, 0, PI * 2)
+    ctx.arc(cx + exd, ey, r * 0.1, 0, PI * 2)
+    ctx.fill()
+    // 粗眉（内低外高，霸气）
+    ctx.strokeStyle = '#1d1512'
+    ctx.lineWidth = Math.max(1.5, r * 0.12)
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(cx - exd - r * 0.18, ey - r * 0.3)
+    ctx.lineTo(cx - exd + r * 0.18, ey - r * 0.14)
+    ctx.moveTo(cx + exd + r * 0.18, ey - r * 0.3)
+    ctx.lineTo(cx + exd - r * 0.18, ey - r * 0.14)
+    ctx.stroke()
+  }
+
+  // ---------- 嘴 ----------
+  if (!opt.skipMouth) {
+    const my = cy + r * 0.42
+    ctx.lineCap = 'round'
+    if (ms === 'smile') {
+      ctx.strokeStyle = '#7a3a2a'
+      ctx.lineWidth = Math.max(1.5, r * 0.08)
+      ctx.beginPath(); ctx.arc(cx, cy + r * 0.3, r * 0.26, 0.15 * PI, 0.85 * PI); ctx.stroke()
+    } else if (ms === 'flat') {
+      ctx.strokeStyle = '#7a3a2a'
+      ctx.lineWidth = Math.max(1.5, r * 0.08)
+      ctx.beginPath(); ctx.moveTo(cx - r * 0.18, my); ctx.lineTo(cx + r * 0.18, my); ctx.stroke()
+    } else if (ms === 'frown') {
+      ctx.strokeStyle = '#7a3a2a'
+      ctx.lineWidth = Math.max(1.5, r * 0.08)
+      ctx.beginPath(); ctx.arc(cx, cy + r * 0.6, r * 0.26, 1.15 * PI, 1.85 * PI); ctx.stroke()
+    } else if (ms === 'grin') {
+      ctx.fillStyle = '#7a2a1a'
+      ctx.beginPath(); ctx.arc(cx, cy + r * 0.3, r * 0.3, 0.1 * PI, 0.9 * PI); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(cx - r * 0.24, cy + r * 0.33, r * 0.48, r * 0.09)
+    } else if (ms === 'lip') {
+      ctx.strokeStyle = '#d23a4a'
+      ctx.lineWidth = Math.max(2, r * 0.12)
+      ctx.beginPath(); ctx.arc(cx, cy + r * 0.3, r * 0.24, 0.2 * PI, 0.8 * PI); ctx.stroke()
+    } else if (ms === 'open') {
+      ctx.fillStyle = '#7a2a1a'
+      ctx.beginPath(); ctx.ellipse(cx, my + r * 0.05, r * 0.14, r * 0.17, 0, 0, PI * 2); ctx.fill()
+    }
+  }
+
+  // ---------- 配饰 ----------
+  for (const e of ex) {
+    if (e === 'collar') {
+      // 衬衫领 + 领带
+      ctx.fillStyle = '#e8e8ee'
+      ctx.beginPath()
+      ctx.moveTo(cx - r * 0.55, cy + r)
+      ctx.lineTo(cx, cy + r * 0.5)
+      ctx.lineTo(cx + r * 0.55, cy + r)
+      ctx.closePath(); ctx.fill()
+      ctx.fillStyle = '#c22b1d'
+      ctx.beginPath()
+      ctx.moveTo(cx - r * 0.09, cy + r * 0.55)
+      ctx.lineTo(cx + r * 0.09, cy + r * 0.55)
+      ctx.lineTo(cx + r * 0.07, cy + r * 0.95)
+      ctx.lineTo(cx, cy + r)
+      ctx.lineTo(cx - r * 0.07, cy + r * 0.95)
+      ctx.closePath(); ctx.fill()
+    } else if (e === 'vest') {
+      // 反光背心
+      ctx.fillStyle = '#f5c518'
+      ctx.fillRect(cx - r, cy + r * 0.55, r * 2, r * 0.45)
+      ctx.fillStyle = 'rgba(220,225,235,0.9)'
+      ctx.fillRect(cx - r, cy + r * 0.66, r * 2, r * 0.09)
+      ctx.fillRect(cx - r, cy + r * 0.86, r * 2, r * 0.07)
+    } else if (e === 'headphone') {
+      ctx.strokeStyle = '#222'
+      ctx.lineWidth = Math.max(1.5, r * 0.1)
+      ctx.beginPath(); ctx.arc(cx, cy - r * 0.1, r * 0.92, PI * 1.1, PI * 1.9); ctx.stroke()
+      fillRR(ctx, cx - r * 0.95, cy - r * 0.18, r * 0.22, r * 0.4, r * 0.08, '#333')
+      fillRR(ctx, cx + r * 0.73, cy - r * 0.18, r * 0.22, r * 0.4, r * 0.08, '#333')
+    } else if (e === 'earring') {
+      ctx.fillStyle = '#ffd21f'
+      ctx.beginPath(); ctx.arc(cx - r * 0.62, cy + r * 0.3, r * 0.09, 0, PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.arc(cx + r * 0.62, cy + r * 0.3, r * 0.09, 0, PI * 2); ctx.fill()
+    } else if (e === 'stache') {
+      ctx.fillStyle = def.hair
+      ctx.beginPath()
+      ctx.ellipse(cx - r * 0.14, cy + r * 0.24, r * 0.16, r * 0.08, -0.25, 0, PI * 2)
+      ctx.ellipse(cx + r * 0.14, cy + r * 0.24, r * 0.16, r * 0.08, 0.25, 0, PI * 2)
+      ctx.fill()
+    } else if (e === 'flush') {
+      ctx.fillStyle = 'rgba(230,90,80,0.45)'
+      ctx.beginPath()
+      ctx.ellipse(cx - r * 0.5, cy + r * 0.3, r * 0.17, r * 0.1, 0, 0, PI * 2)
+      ctx.ellipse(cx + r * 0.5, cy + r * 0.3, r * 0.17, r * 0.1, 0, 0, PI * 2)
+      ctx.fill()
+    } else if (e === 'stubble') {
+      ctx.strokeStyle = 'rgba(30,25,20,0.4)'
+      ctx.lineWidth = r * 0.18
+      ctx.beginPath(); ctx.arc(cx, cy + r * 0.1, r * 0.8, 0.2 * PI, 0.8 * PI); ctx.stroke()
+    } else if (e === 'chain') {
+      // 大金链
+      ctx.fillStyle = '#ffd21f'
+      for (let k = -2; k <= 2; k++) {
+        ctx.beginPath()
+        ctx.arc(cx + k * r * 0.3, cy + r * 0.86 - Math.abs(k) * r * 0.05, r * 0.1, 0, PI * 2)
+        ctx.fill()
+      }
+      ctx.beginPath(); ctx.arc(cx, cy + r * 0.78, r * 0.14, 0, PI * 2); ctx.fill()
+    } else if (e === 'drool') {
+      ctx.fillStyle = 'rgba(140,210,255,0.85)'
+      ctx.beginPath()
+      ctx.ellipse(cx + r * 0.2, cy + r * 0.62, r * 0.07, r * 0.12, 0.1, 0, PI * 2)
+      ctx.fill()
+    } else if (e === 'sweat') {
+      ctx.fillStyle = '#7ec8ff'
+      ctx.beginPath()
+      ctx.ellipse(cx + r * 0.58, cy - r * 0.42, r * 0.09, r * 0.13, 0.4, 0, PI * 2)
+      ctx.fill()
+    }
+  }
+
+  ctx.restore()
+}
+
 module.exports = {
   FONT, PAL,
   roundRect, fillRR, strokeRR, setFont, text, wrapLines,
-  hit, bg, lamp, button, bar,
+  hit, bg, lamp, button, bar, drawFace,
   Scroller,
   modalLayout, drawModal, modalTouch
 }

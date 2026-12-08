@@ -1,5 +1,5 @@
 'use strict'
-// 摊主图鉴场景：顾客 / 剧情 / 配方
+// 摊主图鉴场景：顾客 / 剧情
 
 const SM = require('../scene.js')
 const store = require('../store.js')
@@ -45,11 +45,10 @@ const scene = {
     // 标签页
     const tabs = [
       { id: 'customer', label: '顾客图鉴' },
-      { id: 'story', label: '记忆碎片' },
-      { id: 'recipe', label: '猎奇配方' }
+      { id: 'story', label: '记忆碎片' }
     ]
     const tGap = 10
-    const tw = (w - pad * 2 - tGap * 2) / 3
+    const tw = (w - pad * 2 - tGap) / 2
     tabs.forEach((t, i) => {
       const x = pad + i * (tw + tGap)
       const on = this.tab === t.id
@@ -81,24 +80,11 @@ const scene = {
         ui.strokeRR(ctx, x, yy, cw, ch, 14, 'rgba(255,255,255,0.13)', 1)
         const ax = x + cw / 2
         const ay = yy + 44
-        ctx.beginPath()
-        ctx.arc(ax, ay, 26, 0, Math.PI * 2)
         if (unlocked) {
-          ctx.save()
-          ctx.clip()
-          ctx.fillStyle = c.face
-          ctx.fillRect(ax - 26, ay - 26, 52, 52)
-          ctx.fillStyle = c.hair
-          ctx.beginPath()
-          ctx.arc(ax, ay - 6, 26, Math.PI, 0)
-          ctx.fill()
-          ctx.fillStyle = '#1d1512'
-          ctx.beginPath()
-          ctx.arc(ax - 8, ay + 4, 3, 0, Math.PI * 2)
-          ctx.arc(ax + 8, ay + 4, 3, 0, Math.PI * 2)
-          ctx.fill()
-          ctx.restore()
+          ui.drawFace(ctx, c, ax, ay, 26)
         } else {
+          ctx.beginPath()
+          ctx.arc(ax, ay, 26, 0, Math.PI * 2)
           ctx.fillStyle = '#2c2438'
           ctx.fill()
           ui.text(ctx, '？', ax, ay, {
@@ -146,44 +132,6 @@ const scene = {
         y += cardH + 14
       }
       y += 10
-    } else {
-      const gap = 12
-      const cw = (w - pad * 2 - gap) / 2
-      const ch = 168
-      store.RECIPES.forEach((r, i) => {
-        const unlocked = store.state.unlockedRecipes.indexOf(r.id) >= 0
-        const col = i % 2
-        const row = Math.floor(i / 2)
-        const x = pad + col * (cw + gap)
-        const yy = y + row * (ch + gap)
-        ctx.save()
-        if (!unlocked) ctx.globalAlpha = 0.5
-        ui.fillRR(ctx, x, yy, cw, ch, 14, 'rgba(255,255,255,0.06)')
-        ui.strokeRR(ctx, x, yy, cw, ch, 14, 'rgba(255,255,255,0.13)', 1)
-        const ax = x + cw / 2
-        ui.fillRR(ctx, ax - 30, yy + 18, 60, 60, 12, 'rgba(255,201,60,0.12)')
-        ui.strokeRR(ctx, ax - 30, yy + 18, 60, 60, 12, 'rgba(255,201,60,0.5)', 1.5)
-        ui.text(ctx, unlocked ? '配方' : '？？', ax, yy + 48, {
-          size: 16, weight: 'bold', color: ui.PAL.amber, align: 'center', baseline: 'middle'
-        })
-        ui.text(ctx, unlocked ? r.name : '未知配方', ax, yy + 100, {
-          size: 15, weight: 'bold', color: ui.PAL.text, align: 'center'
-        })
-        const needText = unlocked ? (r.need.length ? r.need.join(' + ') : '什么料都不加') : r.hint
-        const lines = ui.wrapLines(ctx, needText, cw - 24, 12)
-        lines.forEach((ln, k) => {
-          ui.text(ctx, ln, ax, yy + 124 + k * 17, {
-            size: 12, color: ui.PAL.gray, align: 'center'
-          })
-        })
-        if (unlocked) {
-          ui.text(ctx, '小费 ×' + r.tip, ax, yy + ch - 16, {
-            size: 13, color: ui.PAL.green, align: 'center'
-          })
-        }
-        ctx.restore()
-      })
-      y += Math.ceil(store.RECIPES.length / 2) * (ch + gap) + 20
     }
 
     ctx.restore()

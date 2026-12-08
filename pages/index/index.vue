@@ -1,15 +1,10 @@
 <template>
   <view class="page">
-    <!-- 夜空与灯光 -->
-    <view class="sky">
-      <view class="lamp"></view>
-      <view class="lamp-cord"></view>
-    </view>
     <view class="street"></view>
 
     <view class="content">
       <view class="title-block">
-        <view class="pre-title">重 生 回 到 2 0 1 0</view>
+        <!-- <view class="pre-title">重 生 回 到 2 0 1 0</view> -->
         <view class="main-title">重生之我</view>
         <view class="main-title">在地摊卖淀粉肠</view>
       </view>
@@ -23,13 +18,13 @@
 
       <view class="stat-row">
         <view class="stat"><text class="stat-label">第</text><text class="stat-num">{{ s.day }}</text><text class="stat-label">天</text></view>
-        <view class="stat"><text class="stat-label">余额</text><text class="stat-num money">{{ s.money }}</text><text class="stat-label">元</text></view>
+       <view class="stat"><text class="stat-label">余额</text><text class="stat-num money">{{ s.money.toFixed(2) }}</text><text class="stat-label">元</text></view>
         <view class="stat"><text class="stat-label">累计</text><text class="stat-num">{{ s.totalServed }}</text><text class="stat-label">根</text></view>
       </view>
 
-      <view v-if="s.day === 1 && s.nights === 0" class="prologue">
-        闹钟没响，你睁眼还在 2010 年的出租屋里。口袋里只剩 100 块，
-        楼下停着舅公留下的破三轮。今晚，就出摊吧。
+      <view  class="prologue">
+        <view v-if="s.day === 1 && s.nights === 0">闹钟没响，你睁眼还在 2010 年的出租屋里。口袋里只剩 100 块，
+        楼下停着舅公留下的破三轮。今晚，就出摊吧。</view> 
       </view>
 
       <view class="menu">
@@ -138,7 +133,7 @@ export default {
 .street {
   position: absolute;
   bottom: 0; left: 0; right: 0;
-  height: 260rpx;
+  height: 300rpx;
   background: linear-gradient(180deg, rgba(60, 42, 28, 0) 0%, rgba(45, 32, 22, 0.85) 100%);
 }
 .content {
@@ -152,7 +147,7 @@ export default {
   font-size: 24rpx;
   letter-spacing: 8rpx;
   color: #8f8296;
-  margin-bottom: 18rpx;
+  margin-bottom: 30rpx;
 }
 .main-title {
   font-size: 68rpx;
@@ -279,6 +274,6 @@ export default {
 .ach-desc { font-size: 22rpx; color: #9d92a8; margin-top: 4rpx; }
 .ach-state { font-size: 22rpx; color: #8a7f95; }
 .ach.done .ach-state { color: #7fe0a0; }
-.foot { margin-top: 40rpx; }
+.foot { margin-top: 0rpx; }
 .reset { font-size: 22rpx; color: #6f6578; }
 </style>

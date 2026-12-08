@@ -26,7 +26,7 @@ const scene = {
     const L = this.L = { btns: {} }
 
     // 固定顶栏
-    ctx.fillStyle = 'rgba(10,8,16,0.92)'
+    ctx.fillStyle = '#0a0810' // 纯黑顶栏，不与内容重叠
     ctx.fillRect(0, 0, w, topInset)
     ctx.strokeStyle = 'rgba(255,201,60,0.3)'
     ctx.beginPath()
@@ -44,6 +44,28 @@ const scene = {
     ctx.save()
     ctx.translate(0, this.sc.off)
     let y = topInset + 24
+
+    // ---- 爆辣挑战资格（一次性100元，置顶展示） ----
+    const spiceOK = !!store.state.spiceUnlocked
+    const SPICE_COST = 100
+    ui.fillRR(ctx, pad, y, w - pad * 2, 76, 12, spiceOK ? 'rgba(210,31,16,0.12)' : 'rgba(210,31,16,0.06)')
+    ui.strokeRR(ctx, pad, y, w - pad * 2, 76, 12, spiceOK ? 'rgba(255,201,60,0.5)' : 'rgba(210,31,16,0.5)', 1)
+    ui.text(ctx, '爆辣挑战资格', pad + 16, y + 28, { size: 15, weight: 'bold', color: '#ff8a70' })
+    ui.text(ctx, spiceOK ? '已解锁：可开启爆辣挑战接单' : '花费 ' + SPICE_COST + ' 元解锁挑战资格', pad + 16, y + 54, {
+      size: 12, color: spiceOK ? ui.PAL.green : ui.PAL.gray
+    })
+    if (spiceOK) {
+      ui.text(ctx, '已解锁 ✓', w - pad - 16, y + 38, {
+        size: 14, weight: 'bold', color: ui.PAL.green, align: 'right', baseline: 'middle'
+      })
+    } else {
+      const canU = store.state.money >= SPICE_COST
+      L.spice_unlock = ui.button(ctx, w - pad - 16 - 96, y + 21, 96, 34, '解锁 ' + SPICE_COST + '元', {
+        bg: canU ? '#c22b1d' : '#4a4055',
+        color: canU ? '#fff' : '#9d92a8', size: 13, radius: 17
+      })
+    }
+    y += 76 + 22
 
     ui.text(ctx, '装 备 升 级', pad, y, { size: 16, weight: 'bold', color: ui.PAL.gold })
     y += 18
@@ -105,7 +127,7 @@ const scene = {
       sgr.addColorStop(1, s.color)
       ui.fillRR(ctx, bx, by, bw3, bh3, 8, sgr)
       ui.fillRR(ctx, bx + bw3 / 2 - 7, by - 11, 14, 13, 4, '#eeeeee')
-      ui.text(ctx, s.id, x + cw / 2, by + bh3 + 22, {
+      ui.text(ctx, s.name || s.id, x + cw / 2, by + bh3 + 22, {
         size: 13, color: ui.PAL.text, align: 'center', baseline: 'middle'
       })
       if (owned) {
@@ -121,6 +143,54 @@ const scene = {
       y // noop
     }
     y += Math.ceil(store.SEASONINGS.length / cols) * (ch + sGap) + 10
+
+    // ---- 奇葩肠摊（购买后才可能随机刷出，效果在撒料时显示） ----
+    ui.text(ctx, '奇 葩 肠 摊', pad, y, { size: 16, weight: 'bold', color: ui.PAL.gold })
+    y += 18
+    const spGap = 12
+    const spCols = 3
+    const spCW = (w - pad * 2 - spGap * (spCols - 1)) / spCols
+    const spCH = 92
+    // 奇葩肠 + 风味肠统一网格（风味肠也是奇葩肠的一部分）
+    const spItems = Object.keys(store.SPECIALS).map(k => ({
+      kind: 'sp', id: k, name: store.SPECIALS[k].name, mult: store.SPECIALS[k].mult,
+      price: store.SPECIALS[k].price, border: 'rgba(127,224,160,0.6)'
+    })).concat(store.RESEARCH.map(r => ({
+      kind: 'fl', id: r.id, name: r.name, mult: r.mult,
+      price: r.cost, border: r.color
+    })))
+    for (let i = 0; i < spItems.length; i++) {
+      const it = spItems[i]
+      const col = i % spCols
+      const row = Math.floor(i / spCols)
+      const x = pad + col * (spCW + spGap)
+      const yy = y + row * (spCH + spGap)
+      const owned = it.kind === 'sp'
+        ? (store.state.specials || []).indexOf(it.id) >= 0
+        : store.hasResearch(it.id)
+      ui.fillRR(ctx, x, yy, spCW, spCH, 12, owned ? 'rgba(127,224,160,0.08)' : 'rgba(255,255,255,0.06)')
+      ui.strokeRR(ctx, x, yy, spCW, spCH, 12, owned ? it.border : 'rgba(255,255,255,0.13)', 1)
+      ui.text(ctx, it.name, x + spCW / 2, yy + 26, {
+        size: 14, weight: 'bold', color: owned ? ui.PAL.green : ui.PAL.text, align: 'center', baseline: 'middle'
+      })
+      ui.text(ctx, (it.kind === 'fl' ? '风味 ' : '收入 ') + '×' + it.mult, x + spCW / 2, yy + 50, {
+        size: 12, color: '#e8b96a', align: 'center', baseline: 'middle'
+      })
+      if (owned) {
+        ui.text(ctx, '已备', x + spCW / 2, yy + 74, {
+          size: 12, color: ui.PAL.green, align: 'center', baseline: 'middle'
+        })
+      } else {
+        ui.text(ctx, it.price + ' 元', x + spCW / 2, yy + 74, {
+          size: 13, weight: 'bold', color: store.state.money >= it.price ? ui.PAL.amber : '#ff7a6a',
+          align: 'center', baseline: 'middle'
+        })
+        L[(it.kind === 'sp' ? 'sp_' : 'fl_') + it.id] = { x, y: yy, w: spCW, h: spCH }
+      }
+    }
+    y += Math.ceil(spItems.length / spCols) * (spCH + spGap) + 10
+
+    y += 12
 
     // ---- 今晚准备（品质加成） ----
     ui.text(ctx, '今 晚 准 备', pad, y, { size: 16, weight: 'bold', color: ui.PAL.gold })
@@ -142,7 +212,7 @@ const scene = {
     ui.fillRR(ctx, fx, y, pw, pH, 12, 'rgba(255,255,255,0.06)')
     ui.strokeRR(ctx, fx, y, pw, pH, 12, 'rgba(255,255,255,0.13)', 1)
     ui.text(ctx, '新鲜食材', fx + 14, y + 26, { size: 15, weight: 'bold', color: ui.PAL.text })
-    ui.text(ctx, '30元/次 · 每次 +10%（最多2次）', fx + 14, y + 50, { size: 11, color: ui.PAL.gray })
+    ui.text(ctx, '30元/次 · 每次 +10%', fx + 14, y + 50, { size: 11, color: ui.PAL.gray })
     const fresh = store.state.prep.fresh
     L.prep_fresh = ui.button(ctx, fx + 14, y + 64, pw - 28, 32,
       fresh >= 2 ? '已进货 x2 ✓' : '进货 (' + fresh + '/2)', {
@@ -155,55 +225,6 @@ const scene = {
       size: 12, color: qm > 0 ? ui.PAL.green : ui.PAL.dim
     })
     y += 30
-
-    // ---- 黑暗料理研发室 ----
-    ui.text(ctx, '黑 暗 料 理 研 发 室', pad, y, { size: 16, weight: 'bold', color: '#ff9ad0' })
-    y += 16
-    for (const rp of store.RESEARCH) {
-      const owned = store.hasResearch(rp.id)
-      const rh = 92
-      ui.fillRR(ctx, pad, y, w - pad * 2, rh, 12, owned ? 'rgba(255,154,208,0.1)' : 'rgba(255,255,255,0.06)')
-      ui.strokeRR(ctx, pad, y, w - pad * 2, rh, 12, owned ? 'rgba(255,154,208,0.55)' : 'rgba(255,255,255,0.13)', 1)
-      ui.text(ctx, rp.name, pad + 16, y + 28, { size: 15, weight: 'bold', color: owned ? '#ff9ad0' : ui.PAL.text })
-      const dLines = ui.wrapLines(ctx, rp.desc + '（风味订单 ×' + rp.mult + '）', w - pad * 2 - 150, 11)
-      dLines.forEach((ln, k) => {
-        ui.text(ctx, ln, pad + 16, y + 50 + k * 16, { size: 11, color: ui.PAL.gray })
-      })
-      if (owned) {
-        ui.text(ctx, '已研发', w - pad - 16, y + rh / 2, {
-          size: 14, weight: 'bold', color: ui.PAL.green, align: 'right', baseline: 'middle'
-        })
-      } else {
-        const bw3 = 96
-        const canBuy = store.state.money >= rp.cost
-        L['res_' + rp.id] = ui.button(ctx, w - pad - 16 - bw3, y + rh / 2 - 17, bw3, 34,
-          '研发 ' + rp.cost + '元', {
-            bg: canBuy ? '#8a2f6b' : '#4a4055',
-            color: canBuy ? '#fff' : '#9d92a8', size: 13, radius: 17
-          })
-      }
-      y += rh + 12
-    }
-    // 隐藏配方占位
-    const hasHidden = store.hasResearch('jiuzhuan')
-    ui.fillRR(ctx, pad, y, w - pad * 2, 56, 12, 'rgba(255,255,255,0.04)')
-    ui.strokeRR(ctx, pad, y, w - pad * 2, 56, 12, 'rgba(255,201,60,0.3)', 1)
-    ui.text(ctx, hasHidden ? '★ 九转大肠肠（隐藏配方已解锁）' : '隐藏配方：？？？', pad + 16, y + 34, {
-      size: 14, weight: 'bold', color: hasHidden ? ui.PAL.amber : ui.PAL.dim
-    })
-    y += 56 + 10
-
-    // 提示
-    const tip = '提示：竖线扫进黄色区时点「卖出」，香肠弹起进入子弹时间疯狂划刀，刀数越多赚得越多（绿区时间更长）！想赌一把就点「爆辣挑战」——撒少了被顾客挑战成功要赔钱，撒多了他认输正常买单。'
-    const tipLines = ui.wrapLines(ctx, tip, w - pad * 2 - 28, 12)
-    const tipH = tipLines.length * 20 + 26
-    ui.fillRR(ctx, pad, y, w - pad * 2, tipH, 8, 'rgba(255,255,255,0.04)')
-    ctx.fillStyle = '#5b4a70'
-    ctx.fillRect(pad, y, 3, tipH)
-    tipLines.forEach((ln, i) => {
-      ui.text(ctx, ln, pad + 16, y + 22 + i * 20, { size: 12, color: ui.PAL.dim })
-    })
-    y += tipH + 40
 
     ctx.restore()
     this.sc.setMax(y, h)
@@ -245,6 +266,14 @@ const scene = {
         return
       }
     }
+    for (const sid of Object.keys(store.SPECIALS)) {
+      const b = L['sp_' + sid]
+      if (b && ui.hit(b, x, cy)) {
+        if (store.buySpecial(sid)) SM.G.showText('解锁奇葩肠：' + store.SPECIALS[sid].name)
+        else SM.G.showText('钱不够或已拥有')
+        return
+      }
+    }
     // 今晚准备
     if (L.prep_clean && ui.hit(L.prep_clean, x, cy)) {
       if (store.state.prep.clean) SM.G.showText('今晚已经打扫过了')
@@ -266,15 +295,25 @@ const scene = {
       }
       return
     }
-    // 黑暗料理研发
+    // 爆辣挑战资格（一次性100元）
+    if (L.spice_unlock && ui.hit(L.spice_unlock, x, cy)) {
+      if (store.state.money < 100) SM.G.showText('钱不够解锁资格')
+      else {
+        store.state.money -= 100
+        store.state.spiceUnlocked = true
+        store.save()
+        SM.G.showText('爆辣挑战资格已解锁！摆摊时可开启挑战')
+      }
+      return
+    }
+    // 风味肠购买（原黑暗料理研发，并入奇葩肠摊）
     for (const rp of store.RESEARCH) {
-      const b = L['res_' + rp.id]
+      const b = L['fl_' + rp.id]
       if (b && ui.hit(b, x, cy)) {
         const r = store.doResearch(rp.id)
-        if (r === 'ok') SM.G.showText('研发成功：' + rp.name + '！')
-        else if (r === 'hidden') SM.G.showText('？？隐藏配方「九转大肠肠」问世！！')
-        else if (r === 'fail') SM.G.showText('研发失败…材料钱打水漂了')
-        else if (r === 'nomoney') SM.G.showText('钱不够研发')
+        if (r === 'ok') SM.G.showText('解锁风味肠：' + rp.name + '！')
+        else if (r === 'fail') SM.G.showText('手气不佳…钱打水漂了')
+        else if (r === 'nomoney') SM.G.showText('钱不够')
         return
       }
     }

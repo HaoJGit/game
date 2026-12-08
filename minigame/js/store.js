@@ -12,12 +12,12 @@ const defaults = () => ({
   badReviews: 0,
   nights: 0,
   upgrades: {
-    slots: 0,   // 0:4槽 1:6槽 2:8槽
-    sign: 0,    // 招牌等级 -> 客流
-    price: 0,   // 0:3元 1:4元 2:5元
-    cart: 0     // 0:三轮车 1:餐车
+    sign: 0,    // 招牌等级 -> 客流 + 黄区宽度
+    price: 0,   // 0:3元 1:4元 2:5元（子弹时间+0.5s/级）
+    cart: 0     // 0:三轮车 1:餐车（队列/客流/烤糊宽限）
   },
   seasonings: ['辣椒'],
+  specials: ['plain'],          // 已购奇葩肠（普通淀粉肠自带，其余商店购买）
   unlockedCustomers: ['worker', 'student'],
   unlockedStories: [],
   unlockedRecipes: [],
@@ -27,6 +27,7 @@ const defaults = () => ({
   fridge: false,                // 老人送的冰柜（品质+5%）
   costCut: 0,                   // 进货成本减免
   challengeWins: 0,             // 爆辣挑战成功（赔钱赚名声）次数
+  spiceUnlocked: false,         // 爆辣挑战资格（商店花100元解锁）
   lastNight: null
 })
 
@@ -58,8 +59,19 @@ function resetSave() {
 }
 
 // ---------- 派生数据 ----------
-function grillSlots() {
-  return [4, 6, 8][state.upgrades.slots] || 4
+// 时机条黄区宽度（喷绘招牌升级 → 更容易打出卖出时机）
+function zoneWidth() {
+  return 0.42 + state.upgrades.sign * 0.05
+}
+
+// 子弹时间加成秒数（提价策略升级 → 切割时间更长）
+function bulletBonus() {
+  return state.upgrades.price * 0.5
+}
+
+// 烤糊宽限秒数（换餐车升级 → 设备更好更耐烤）
+function burnGrace() {
+  return 6 + (state.upgrades.cart === 1 ? 2 : 0)
 }
 
 function sausagePrice() {
@@ -70,34 +82,23 @@ function pricePatienceFactor() {
   return [1, 1.18, 1.4][state.upgrades.price] || 1
 }
 
-function customerFlowMult() {
-  let m = 1 + state.upgrades.sign * 0.15
-  if (state.upgrades.cart === 1) m += 0.25
-  return m
-}
-
 const COST_PER_SAUSSAGE = 0.8
 
 // ---------- 升级表 ----------
 const UPGRADES = [
   {
-    id: 'slots', name: '加大铁板',
-    desc: ['4个烤位', '6个烤位', '8个烤位'],
-    costs: [0, 120, 320]
-  },
-  {
     id: 'sign', name: '喷绘招牌',
-    desc: ['客流 +0%', '客流 +15%', '客流 +30%', '客流 +45%'],
+    desc: ['时机黄区不加宽', '时机黄区更宽', '黄区更宽', '黄区最宽'],
     costs: [0, 100, 260, 600]
   },
   {
     id: 'price', name: '提价策略',
-    desc: ['3元一根（顾客耐心正常）', '4元一根（耐心 -18%）', '5元一根（耐心 -40%）'],
+    desc: ['3元一根，子弹时间正常', '4元一根（耐心-18%），子弹时间+0.5s', '5元一根（耐心-40%），子弹时间+1s'],
     costs: [0, 200, 520]
   },
   {
     id: 'cart', name: '换辆餐车',
-    desc: ['破旧三轮车', '锃亮不锈钢餐车（客流+25%）'],
+    desc: ['破旧三轮车', '锃亮餐车：队列+1、烤糊宽限+2s'],
     costs: [0, 800]
   }
 ]
@@ -118,13 +119,23 @@ function buyUpgrade(uid) {
   return true
 }
 
-// ---------- 调料 ----------
+// ---------- 调料（撒料时只随机已购买的；name 为显示名，kind: powder=粉 / sauce=酱） ----------
 const SEASONINGS = [
-  { id: '辣椒', color: '#c62b1d', cost: 0 },
-  { id: '孜然', color: '#8a6a2f', cost: 80 },
-  { id: '芝麻', color: '#e8dcc0', cost: 160 },
-  { id: '番茄酱', color: '#e0392b', cost: 240 },
-  { id: '辣条粉', color: '#ff5a1f', cost: 400 }
+  { id: '辣椒', name: '辣椒粉', color: '#e0392b', kind: 'powder', cost: 0 },
+  { id: '孜然', color: '#c9a15a', kind: 'powder', cost: 80 },
+  { id: '芝麻', color: '#f0e6c8', kind: 'powder', cost: 160 },
+  { id: '番茄酱', color: '#ff5a45', kind: 'sauce', cost: 240 },
+  { id: '辣条粉', color: '#ff7a1f', kind: 'powder', cost: 400 },
+  { id: '味精', color: '#f5f2e8', kind: 'powder', cost: 100 },
+  { id: '胡椒粉', color: '#8a7a66', kind: 'powder', cost: 120 },
+  { id: '白糖', color: '#ffffff', kind: 'powder', cost: 60 },
+  { id: '沙拉酱', color: '#fff6d8', kind: 'sauce', cost: 180 },
+  { id: '花椒粉', color: '#9a6a3a', kind: 'powder', cost: 200 },
+  { id: '蒜蓉酱', color: '#e8d090', kind: 'sauce', cost: 220 },
+  { id: '芥末', color: '#b8d93c', kind: 'sauce', cost: 260 },
+  { id: '炼乳', color: '#fff2e0', kind: 'sauce', cost: 300 },
+  { id: '海苔粉', color: '#3d8a5a', kind: 'powder', cost: 320 },
+  { id: '蜂蜜', color: '#e8a53c', kind: 'sauce', cost: 340 }
 ]
 
 function buySeasoning(id) {
@@ -136,19 +147,48 @@ function buySeasoning(id) {
   return true
 }
 
+// ---------- 奇葩肠（商店购买，拥有后才可能随机刷出） ----------
+// mult=出餐收入倍率；price=购买价；color=顶部横幅底色；place=刷出提示语
+// 效果只在撒料子弹时间出现，烤具上不显示
+const SPECIALS = {
+  plain: { name: '普通淀粉肠', mult: 1, price: 0, color: '#8a6a2f', place: '普通淀粉肠，稳稳的幸福' },
+  juicy: { name: '爆汁肠', mult: 1.3, price: 60, color: '#b45309', place: '爆汁肠！小心烫嘴' },
+  twin: { name: '双胞胎肠', mult: 1.5, price: 60, color: '#9f1239', place: '双胞胎肠，一单顶两口' },
+  spin: { name: '旋转肠', mult: 1.2, price: 80, color: '#6d28d9', place: '旋转肠，熟得飞快' },
+  jump: { name: '诈尸肠', mult: 1.4, price: 100, color: '#b91c1c', place: '诈尸肠在铁板上蹦！' },
+  cheese: { name: '爆芝肠', mult: 1.35, price: 140, color: '#c2410c', place: '爆芝肠！芝士拉丝了' },
+  spark: { name: '电光肠', mult: 1.5, price: 170, color: '#0369a1', place: '电光肠在滋滋放电！' },
+  stink: { name: '臭香肠', mult: 1.6, price: 200, color: '#4d7c0f', place: '臭香肠！闻着上头吃着香' },
+  rainbow: { name: '彩虹肠', mult: 1.4, price: 240, color: '#be185d', place: '彩虹肠！七彩的能许愿' },
+  ghost: { name: '幽灵肠', mult: 1.5, price: 280, color: '#475569', place: '幽灵肠！飘着就过来了' },
+  spike: { name: '刺猬肠', mult: 1.45, price: 320, color: '#c2410c', place: '刺猬肠！小心扎嘴' },
+  gold: { name: '金条肠', mult: 1.7, price: 500, color: '#a16207', place: '金条肠！这根值大钱了' },
+  lava: { name: '岩浆肠', mult: 1.6, price: 400, color: '#ea580c', place: '岩浆肠！咕嘟咕嘟冒泡' }
+}
+
+function buySpecial(id) {
+  const s = SPECIALS[id]
+  if (!s || state.specials.includes(id) || state.money < s.price) return false
+  state.money -= s.price
+  state.specials.push(id)
+  save()
+  return true
+}
+
 // ---------- 顾客图鉴 ----------
+// look：差异化形象（hair发型 / eyes眼睛 / mouth嘴 / ex配饰）
 const CUSTOMERS = [
-  { id: 'worker', name: '打工人', hint: '初始解锁', qty: [1, 2], patience: 46, tip: 1, face: '#c68a5e', hair: '#1d1a17' },
-  { id: 'student', name: '大学生', hint: '初始解锁', qty: [1, 3], patience: 50, tip: 1, face: '#e8b98a', hair: '#2b2118' },
-  { id: 'driver', name: '代驾小哥', hint: '第2天解锁', qty: [1, 2], patience: 38, tip: 1.2, face: '#b57a52', hair: '#111111' },
-  { id: 'auntie', name: '广场舞阿姨', hint: '第3天解锁', qty: [2, 3], patience: 55, tip: 1, face: '#e3a97b', hair: '#3a2a20' },
-  { id: 'drunk', name: '深夜醉汉', hint: '第4天解锁', qty: [2, 4], patience: 42, tip: 1.5, face: '#d99873', hair: '#26201b' },
-  { id: 'coder', name: '程序员', hint: '累计卖出30根解锁', qty: [1, 2], patience: 34, tip: 1.3, face: '#dfae83', hair: '#16130f', served: 30 },
-  { id: 'blogger', name: '探店网红', hint: '第6天解锁', qty: [2, 3], patience: 30, tip: 2, face: '#f0c39a', hair: '#4a2f1d' },
-  { id: 'kid', name: '嘴馋小孩', hint: '累计卖出60根解锁', qty: [1, 2], patience: 40, tip: 0.8, face: '#f2c9a4', hair: '#221a12', served: 60 },
-  { id: 'exself', name: '前世的自己', hint: '第10天解锁', qty: [2, 3], patience: 60, tip: 3, face: '#c9976c', hair: '#111111' },
-  { id: 'boss', name: '夜市霸主', hint: '第15天解锁', qty: [3, 5], patience: 48, tip: 2.5, face: '#a86b45', hair: '#1a1512' },
-  { id: 'spiceking', name: '辣王', hint: '爆辣挑战成功后来捧场', qty: [2, 4], patience: 55, tip: 3, face: '#d97a4a', hair: '#7a1f0a' }
+  { id: 'worker', name: '打工人', hint: '初始解锁', qty: [1, 2], patience: 46, tip: 1, face: '#c68a5e', hair: '#1d1a17', look: { hair: 'short', eyes: 'tired', mouth: 'flat', ex: ['collar'] } },
+  { id: 'student', name: '大学生', hint: '初始解锁', qty: [1, 3], patience: 50, tip: 1, face: '#e8b98a', hair: '#2b2118', look: { hair: 'hood', eyes: 'dot', mouth: 'smile', ex: ['headphone'] } },
+  { id: 'driver', name: '代驾小哥', hint: '第2天解锁', qty: [1, 2], patience: 38, tip: 1.2, face: '#b57a52', hair: '#111111', look: { hair: 'cap', eyes: 'tired', mouth: 'flat', ex: ['vest'] } },
+  { id: 'auntie', name: '广场舞阿姨', hint: '第3天解锁', qty: [2, 3], patience: 55, tip: 1, face: '#e3a97b', hair: '#3a2a20', look: { hair: 'curly', eyes: 'dot', mouth: 'lip', ex: ['earring'] } },
+  { id: 'drunk', name: '深夜醉汉', hint: '第4天解锁', qty: [2, 4], patience: 42, tip: 1.5, face: '#d99873', hair: '#26201b', look: { hair: 'messy', eyes: 'line', mouth: 'grin', ex: ['stache', 'flush'] } },
+  { id: 'coder', name: '程序员', hint: '累计卖出30根解锁', qty: [1, 2], patience: 34, tip: 1.3, face: '#dfae83', hair: '#16130f', served: 30, look: { hair: 'flat', eyes: 'glasses', mouth: 'flat', ex: ['stubble'] } },
+  { id: 'blogger', name: '探店网红', hint: '第6天解锁', qty: [2, 3], patience: 30, tip: 2, face: '#f0c39a', hair: '#4a2f1d', look: { hair: 'slick', eyes: 'shades', mouth: 'smile', ex: [] } },
+  { id: 'kid', name: '嘴馋小孩', hint: '累计卖出60根解锁', qty: [1, 2], patience: 40, tip: 0.8, face: '#f2c9a4', hair: '#221a12', served: 60, look: { hair: 'bangs', eyes: 'big', mouth: 'open', ex: ['drool'] } },
+  { id: 'exself', name: '前世的自己', hint: '第10天解锁', qty: [2, 3], patience: 60, tip: 3, face: '#c9976c', hair: '#111111', look: { hair: 'messy', eyes: 'tired', mouth: 'frown', ex: ['stubble'] } },
+  { id: 'boss', name: '夜市霸主', hint: '第15天解锁', qty: [3, 5], patience: 48, tip: 2.5, face: '#a86b45', hair: '#1a1512', look: { hair: 'slick', eyes: 'brow', mouth: 'grin', ex: ['chain'] } },
+  { id: 'spiceking', name: '辣王', hint: '爆辣挑战成功后来捧场', qty: [2, 4], patience: 55, tip: 3, face: '#d97a4a', hair: '#7a1f0a', look: { hair: 'band', eyes: 'brow', mouth: 'grin', ex: ['stache', 'sweat'] } }
 ]
 
 function customerUnlocked(c) {
@@ -173,9 +213,9 @@ function checkUnlocks() {
 
 // ---------- 猎奇配方 ----------
 const RECIPES = [
-  { id: 'classic', name: '经典三件套', need: ['辣椒', '孜然', '芝麻'], hint: '同时撒辣椒、孜然、芝麻', tip: 1.3 },
-  { id: 'sweetspicy', name: '番茄甜辣', need: ['番茄酱', '辣椒'], hint: '番茄酱 + 辣椒', tip: 1.4 },
-  { id: 'latiao', name: '辣条风暴', need: ['辣条粉', '辣椒'], hint: '辣条粉 + 辣椒', tip: 1.8 },
+  { id: 'classic', name: '经典三件套', need: ['辣椒', '孜然', '芝麻'], hint: '同时撒辣椒粉、孜然、芝麻', tip: 1.3 },
+  { id: 'sweetspicy', name: '番茄甜辣', need: ['番茄酱', '辣椒'], hint: '番茄酱 + 辣椒粉', tip: 1.4 },
+  { id: 'latiao', name: '辣条风暴', need: ['辣条粉', '辣椒'], hint: '辣条粉 + 辣椒粉', tip: 1.8 },
   { id: 'pure', name: '极简原味', need: [], hint: '不撒任何料直接装袋', tip: 1.5 },
   { id: 'allin', name: '全家桶', need: ['辣椒', '孜然', '芝麻', '番茄酱', '辣条粉'], hint: '五种料全撒一遍', tip: 2.5 }
 ]
@@ -236,25 +276,18 @@ function recipePassiveMult() {
 
 // ---------- 黑暗料理研发室 ----------
 const RESEARCH = [
-  { id: 'luosifen', name: '螺蛳粉风味肠', short: '螺蛳粉', cost: 180, rate: 0.65, mult: 1.5, desc: '气味吸引力高，顾客评价两极' },
-  { id: 'liulian', name: '榴莲风味肠', short: '榴莲', cost: 150, rate: 0.65, mult: 1.4, desc: '猎奇指数拉满，容易触发特殊订单' },
-  { id: 'turkey', name: '火鸡面辣味肠', short: '火鸡面', cost: 200, rate: 0.6, mult: 1.5, desc: '特辣订单变多，辣度挑战更值钱' },
-  { id: 'ice', name: '冰爽限定肠', short: '冰爽', cost: 120, rate: 0.7, mult: 1.5, desc: '雨天限定风味，雨天订单加钱' },
-  { id: 'choco', name: '巧克力甜口肠', short: '巧克力', cost: 120, rate: 0.7, mult: 1.4, desc: '解锁甜品主题订单' }
+  { id: 'luosifen', name: '螺蛳粉风味肠', short: '螺蛳粉', cost: 180, rate: 0.65, mult: 1.5, color: '#8a7a2a', desc: '气味吸引力高，顾客评价两极' },
+  { id: 'liulian', name: '榴莲风味肠', short: '榴莲', cost: 150, rate: 0.65, mult: 1.4, color: '#b8860b', desc: '猎奇指数拉满，容易触发特殊订单' },
+  { id: 'turkey', name: '火鸡面辣味肠', short: '火鸡面', cost: 200, rate: 0.6, mult: 1.5, color: '#c2410c', desc: '特辣订单变多，辣度挑战更值钱' },
+  { id: 'ice', name: '冰爽限定肠', short: '冰爽', cost: 120, rate: 0.7, mult: 1.5, color: '#0369a1', desc: '雨天限定风味，雨天订单加钱' },
+  { id: 'choco', name: '巧克力甜口肠', short: '巧克力', cost: 120, rate: 0.7, mult: 1.4, color: '#5c3317', desc: '解锁甜品主题订单' }
 ]
-const HIDDEN_RESEARCH = { id: 'jiuzhuan', name: '九转大肠肠', short: '九转大肠', mult: 2, desc: '稀有收藏品，专属动画' }
 
 function doResearch(id) {
   const p = RESEARCH.find(x => x.id === id)
   if (!p || state.research.includes(id)) return 'owned'
   if (state.money < p.cost) return 'nomoney'
   state.money -= p.cost
-  // 8% 小概率直接发现隐藏配方
-  if (!state.research.includes('jiuzhuan') && Math.random() < 0.08) {
-    state.research.push('jiuzhuan')
-    save()
-    return 'hidden'
-  }
   if (Math.random() < p.rate) {
     state.research.push(id)
     save()
@@ -372,13 +405,15 @@ const ACHIEVEMENTS = [
 
 module.exports = {
   state, loadSave, save, resetSave,
-  grillSlots, sausagePrice, pricePatienceFactor, customerFlowMult,
+  sausagePrice, pricePatienceFactor,
+  zoneWidth, bulletBonus, burnGrace,
   COST_PER_SAUSSAGE, UPGRADES, upgradeCost, buyUpgrade,
   SEASONINGS, buySeasoning,
+  SPECIALS, buySpecial,
   CUSTOMERS, customerUnlocked, checkUnlocks,
   RECIPES, checkRecipes, recipePassiveMult,
   STORIES, checkStories,
-  RESEARCH, HIDDEN_RESEARCH, doResearch, hasResearch, pickFlavor,
+  RESEARCH, doResearch, hasResearch, pickFlavor,
   EVENTS, applyEventEffect, pickEvent,
   qualityMult, effectiveCost,
   ACHIEVEMENTS

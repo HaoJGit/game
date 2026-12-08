@@ -8,7 +8,10 @@ const SRC = {
   season: 'audio/season.wav',
   cash: 'audio/cash.wav',
   fail: 'audio/fail.wav',
-  cop: 'audio/cop.wav'
+  cop: 'audio/cop.wav',
+  crit: 'audio/crit.wav',
+  perfect: 'audio/perfect.wav',
+  fever: 'audio/fever.wav'
 }
 
 const ctxs = {}
