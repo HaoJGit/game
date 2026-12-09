@@ -23,7 +23,7 @@ const scene = {
     const self = this
     return [
       {
-        text: '装备升级花的是辛苦钱：招牌加宽「时机黄区」更容易踩中；提价延长撒料子弹时间；换不锈钢餐车加队列和烤糊宽限。',
+        text: '装备升级花的是辛苦钱：喷绘招牌让顾客更耐心；仓库扩容装下更多香肠；霓虹灯串提高奇葩肠出现率；秘制腌料让撒料附加费更值钱。',
         rect() {
           return self.L && self.L.guideUp && {
             x: self.L.guideUp.x, y: self.L.guideUp.y + self.sc.off,
@@ -35,7 +35,7 @@ const scene = {
         text: '调料摊：解锁的调料越多，撒料附加费越高，每单更值钱；奇葩肠摊：解锁「奇葩肠」后摆摊时随机刷出，撒料收入成倍翻！'
       },
       {
-        text: '「今晚准备」：打扫加进货能白嫖品质加成；「爆辣资格」解锁后可接挑战单赢大额奖金。买完回首页还债！'
+        text: '「爆辣资格」解锁后可接挑战单赢大额奖金；霓虹灯串让奇葩肠更容易出现。买完回首页还债！'
       }
     ]
   },
@@ -99,7 +99,9 @@ const scene = {
     y += 18
     L.guideUp = { x: pad, y, w: w - pad * 2, h: 132 } // 首张升级卡位置（指引用）
 
-    for (const u of store.UPGRADES) {
+    // 装备按首档价格从低到高排序
+    const upList = [...store.UPGRADES].sort((a, b) => a.costs[1] - b.costs[1])
+    for (const u of upList) {
       const lv = store.state.upgrades[u.id]
       const cost = store.upgradeCost(u.id)
       const cardH = 132
@@ -131,14 +133,19 @@ const scene = {
 
     y += 12
     ui.text(ctx, '调 料 摊', pad, y, { size: 16, weight: 'bold', color: ui.PAL.gold })
+    ui.text(ctx, '每多一种调料 · 撒料附加 +0.1/次', pad + 86, y, {
+      size: 10, color: '#9db8d8', baseline: 'middle'
+    })
     y += 16
 
     const sGap = 12
     const cols = 3
     const cw = (w - pad * 2 - sGap * (cols - 1)) / cols
-    const ch = 130
-    for (let i = 0; i < store.SEASONINGS.length; i++) {
-      const s = store.SEASONINGS[i]
+    const ch = 158
+    // 调料按价格从低到高排序
+    const seaList = [...store.SEASONINGS].sort((a, b) => a.cost - b.cost)
+    for (let i = 0; i < seaList.length; i++) {
+      const s = seaList[i]
       const col = i % cols
       const row = Math.floor(i / cols)
       const x = pad + col * (cw + sGap)
@@ -149,14 +156,14 @@ const scene = {
       const bw3 = 34
       const bh3 = 52
       const bx = x + (cw - bw3) / 2
-      const by = yy + 26
+      const by = yy + 24
       const sgr = ctx.createLinearGradient(bx, 0, bx + bw3, 0)
       sgr.addColorStop(0, s.color)
       sgr.addColorStop(0.5, lighten(s.color, 0.25))
       sgr.addColorStop(1, s.color)
       ui.fillRR(ctx, bx, by, bw3, bh3, 8, sgr)
       ui.fillRR(ctx, bx + bw3 / 2 - 7, by - 11, 14, 13, 4, '#eeeeee')
-      ui.text(ctx, s.name || s.id, x + cw / 2, by + bh3 + 22, {
+      ui.text(ctx, s.name || s.id, x + cw / 2, by + bh3 + 20, {
         size: 13, color: ui.PAL.text, align: 'center', baseline: 'middle'
       })
       if (owned) {
@@ -180,29 +187,25 @@ const scene = {
     const spCols = 3
     const spCW = (w - pad * 2 - spGap * (spCols - 1)) / spCols
     const spCH = 92
-    // 奇葩肠 + 风味肠统一网格（风味肠也是奇葩肠的一部分）
-    const spItems = Object.keys(store.SPECIALS).map(k => ({
-      kind: 'sp', id: k, name: store.SPECIALS[k].name, mult: store.SPECIALS[k].mult,
+    const spItems = Object.keys(store.SPECIALS)
+      .sort((a, b) => store.SPECIALS[a].price - store.SPECIALS[b].price)
+      .map(k => ({
+      id: k, name: store.SPECIALS[k].name, mult: store.SPECIALS[k].mult,
       price: store.SPECIALS[k].price, border: 'rgba(127,224,160,0.6)'
-    })).concat(store.RESEARCH.map(r => ({
-      kind: 'fl', id: r.id, name: r.name, mult: r.mult,
-      price: r.cost, border: r.color
-    })))
+    }))
     for (let i = 0; i < spItems.length; i++) {
       const it = spItems[i]
       const col = i % spCols
       const row = Math.floor(i / spCols)
       const x = pad + col * (spCW + spGap)
       const yy = y + row * (spCH + spGap)
-      const owned = it.kind === 'sp'
-        ? (store.state.specials || []).indexOf(it.id) >= 0
-        : store.hasResearch(it.id)
+      const owned = (store.state.specials || []).indexOf(it.id) >= 0
       ui.fillRR(ctx, x, yy, spCW, spCH, 12, owned ? 'rgba(127,224,160,0.08)' : 'rgba(255,255,255,0.06)')
       ui.strokeRR(ctx, x, yy, spCW, spCH, 12, owned ? it.border : 'rgba(255,255,255,0.13)', 1)
       ui.text(ctx, it.name, x + spCW / 2, yy + 26, {
         size: 14, weight: 'bold', color: owned ? ui.PAL.green : ui.PAL.text, align: 'center', baseline: 'middle'
       })
-      ui.text(ctx, (it.kind === 'fl' ? '风味 ' : '收入 ') + '×' + it.mult, x + spCW / 2, yy + 50, {
+      ui.text(ctx, '收入 ×' + it.mult, x + spCW / 2, yy + 50, {
         size: 12, color: '#e8b96a', align: 'center', baseline: 'middle'
       })
       if (owned) {
@@ -214,46 +217,12 @@ const scene = {
           size: 13, weight: 'bold', color: store.state.money >= it.price ? ui.PAL.amber : '#ff7a6a',
           align: 'center', baseline: 'middle'
         })
-        L[(it.kind === 'sp' ? 'sp_' : 'fl_') + it.id] = { x, y: yy, w: spCW, h: spCH }
+        L['sp_' + it.id] = { x, y: yy, w: spCW, h: spCH }
       }
     }
     y += Math.ceil(spItems.length / spCols) * (spCH + spGap) + 10
 
     y += 12
-
-    // ---- 今晚准备（品质加成） ----
-    ui.text(ctx, '今 晚 准 备', pad, y, { size: 16, weight: 'bold', color: ui.PAL.gold })
-    y += 16
-    const pGap = 12
-    const pw = (w - pad * 2 - pGap) / 2
-    const pH = 108
-    // 清洁设备
-    ui.fillRR(ctx, pad, y, pw, pH, 12, store.state.prep.clean ? 'rgba(127,224,160,0.1)' : 'rgba(255,255,255,0.06)')
-    ui.strokeRR(ctx, pad, y, pw, pH, 12, store.state.prep.clean ? 'rgba(127,224,160,0.6)' : 'rgba(255,255,255,0.13)', 1)
-    ui.text(ctx, '清洁设备', pad + 14, y + 26, { size: 15, weight: 'bold', color: ui.PAL.text })
-    ui.text(ctx, '免费 · 本晚品质 +5%', pad + 14, y + 50, { size: 11, color: ui.PAL.gray })
-    L.prep_clean = ui.button(ctx, pad + 14, y + 64, pw - 28, 32, store.state.prep.clean ? '已清洁 ✓' : '打扫摊位', {
-      bg: store.state.prep.clean ? '#2f6b46' : '#3a3348',
-      color: store.state.prep.clean ? '#a8f0c4' : '#fff', size: 13, radius: 16
-    })
-    // 新鲜进货
-    const fx = pad + pw + pGap
-    ui.fillRR(ctx, fx, y, pw, pH, 12, 'rgba(255,255,255,0.06)')
-    ui.strokeRR(ctx, fx, y, pw, pH, 12, 'rgba(255,255,255,0.13)', 1)
-    ui.text(ctx, '新鲜食材', fx + 14, y + 26, { size: 15, weight: 'bold', color: ui.PAL.text })
-    ui.text(ctx, '30元/次 · 每次 +10%', fx + 14, y + 50, { size: 11, color: ui.PAL.gray })
-    const fresh = store.state.prep.fresh
-    L.prep_fresh = ui.button(ctx, fx + 14, y + 64, pw - 28, 32,
-      fresh >= 2 ? '已进货 x2 ✓' : '进货 (' + fresh + '/2)', {
-        bg: fresh >= 2 ? '#2f6b46' : (store.state.money >= 30 ? '#3a3348' : '#4a4055'),
-        color: fresh >= 2 ? '#a8f0c4' : '#fff', size: 13, radius: 16
-      })
-    y += pH + 10
-    const qm = Math.round((store.qualityMult() - 1) * 100)
-    ui.text(ctx, '本晚品质加成 +' + qm + '%' + (store.state.fridge ? '（含旧冰柜）' : ''), pad, y + 6, {
-      size: 12, color: qm > 0 ? ui.PAL.green : ui.PAL.dim
-    })
-    y += 30
 
     ctx.restore()
     this.sc.setMax(y, h)
@@ -263,7 +232,7 @@ const scene = {
       const steps = this.guideSteps()
       const st = steps[this.guide.idx]
       this.L.guideSkip = ui.drawGuide(ctx, w, h, {
-        text: st.text, rect: st.rect(), idx: this.guide.idx, total: steps.length, time: G.time
+        text: st.text, rect: st.rect ? st.rect() : null, idx: this.guide.idx, total: steps.length, time: G.time
       })
     }
   },
@@ -333,27 +302,6 @@ const scene = {
         return
       }
     }
-    // 今晚准备
-    if (L.prep_clean && ui.hit(L.prep_clean, x, cy)) {
-      if (store.state.prep.clean) SM.G.showText('今晚已经打扫过了')
-      else {
-        store.state.prep.clean = true
-        store.save()
-        SM.G.showText('设备清洁完成，品质 +5%')
-      }
-      return
-    }
-    if (L.prep_fresh && ui.hit(L.prep_fresh, x, cy)) {
-      if (store.state.prep.fresh >= 2) SM.G.showText('今晚的新鲜食材已备足')
-      else if (store.state.money < 30) SM.G.showText('钱不够进货')
-      else {
-        store.state.money -= 30
-        store.state.prep.fresh++
-        store.save()
-        SM.G.showText('新鲜食材入库，品质 +' + (store.state.prep.fresh * 10) + '%')
-      }
-      return
-    }
     // 爆辣挑战资格（一次性100元）
     if (L.spice_unlock && ui.hit(L.spice_unlock, x, cy)) {
       if (store.state.money < 100) SM.G.showText('钱不够解锁资格')
@@ -364,17 +312,6 @@ const scene = {
         SM.G.showText('爆辣挑战资格已解锁！摆摊时可开启挑战')
       }
       return
-    }
-    // 风味肠购买（原黑暗料理研发，并入奇葩肠摊）
-    for (const rp of store.RESEARCH) {
-      const b = L['fl_' + rp.id]
-      if (b && ui.hit(b, x, cy)) {
-        const r = store.doResearch(rp.id)
-        if (r === 'ok') SM.G.showText('解锁风味肠：' + rp.name + '！')
-        else if (r === 'fail') SM.G.showText('手气不佳…钱打水漂了')
-        else if (r === 'nomoney') SM.G.showText('钱不够')
-        return
-      }
     }
   }
 }

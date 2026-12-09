@@ -10,7 +10,7 @@ const ui = require('../ui.js')
 const audio = require('../audio.js')
 const bg = require('../bg.js')
 
-const NIGHT_LEN = 100   // 一晚 100 秒（加快节奏）
+const NIGHT_LEN = 45   // 一晚 45 秒（时间流速双倍，短平快）；客流同步加密保收入
 // 烤糊宽限 / 时机黄区宽度：随摊位升级变化（store）
 function burnT() { return store.burnGrace() }
 function zoneW() { return store.zoneWidth() }
@@ -86,24 +86,24 @@ const CHALLENGE_LOSE_REACTIONS = [
 const STORY_LINES = [
   '这根肠 3 块钱——前世的你瞧不上，现在它是你全部的本钱',
   '铁板不会问你有没有创业经验',
-  '20 万负债 = 6 万多根肠。今天又啃下来一小口',
+  '1 万负债 = 三千多根肠。今天又啃下来一小口',
   '不追风口的日子里，连辣椒都是香的',
   '催收电话终于停了——因为你把手机关了（认真脸）',
   '今天的目标：把昨天的自己烤熟',
   '前世你在写 BP、在敬酒；这一世，铁板只认火候',
   '风口没追上，铁板追上了',
   '舅公说得对：夜市不骗肯站住的人',
-  '再卖 6 万多根，20 万就清了。加油，老板'
+  '再卖三千多根，1 万就清了。加油，老板'
 ]
 
 // 新手引导步骤：target=要高亮的区域，wait=通过条件（next=点任意处继续 / zone=真踩区 / cuts=子弹时间结束自动过）
 const TUT_STEPS = [
-  { text: '欢迎回到 2010！这一世你欠着 20 万网贷——一根一根肠，把钱挣干净。先学会摆摊！', wait: 'next' },
+  { text: '欢迎回到 2010！这一世你欠着 1 万网贷——一根一根肠，把钱挣干净。先学会摆摊！', wait: 'next' },
   { text: '客人在最上面排队，头像下面的血条是耐心，掉光就走人。把肠卖给他们才能挣钱！', target: 'queue', wait: 'next' },
   { text: '白色竖线来回扫：等它滑进黄区/绿区，立刻按下面的大红「撒料」键！按错了没关系，多练几次', target: 'sell', wait: 'zone' },
-  { text: '撒料时间！手指在烤肠上来回划——划得越多、连击越高，这一单卖得越贵！', target: 'sausage', wait: 'cuts' },
-  { text: '记住赚钱的去向：回首页看「前世债务」卡，钱够了就去还债——每还清一期算过一关、解锁一段剧情，还清 20 万达成真结局！', wait: 'next' },
-  { text: '学会啦！今晚客人就交给你了。目标：还清 20 万，无债一身轻！', wait: 'next' }
+  { text: '撒料时间（练习，不限时）！手指在烤肠上来回划——每撒一次，这单卖价 = 基础价 + 0.1×调料种类数。撒的种类越多、次数越多，挣得越多！撒够了点「下一步」交给客人', target: 'sausage', wait: 'cuts' },
+  { text: '记住赚钱的去向：回首页看「前世债务」卡，钱够了就去还债——每还清一期算过一关、解锁一段剧情，还清 1 万达成真结局！', wait: 'next' },
+  { text: '学会啦！今晚客人就交给你了。目标：还清 1 万，无债一身轻！', wait: 'next' }
 ]
 const MISS_TIPS = ['时机不对！看准竖线', '手快了……', '手慢了！竖线溜走了']
 
@@ -167,9 +167,9 @@ const STOCK_SG = { side: 0, a: 62, b: 62, cuts: 0, toppings: [], special: null }
 // ===== 真实素材（烤板照片 + 淀粉肠照片） =====
 const GRILL_SLOTS_X = [77, 162, 248, 336, 422, 508, 598, 682]
 const GRILL_SLOT_HALF = 34
-const GRILL_Y0 = 24
-const GRILL_Y1 = 530
-const SAUSAGE_CROP = { x: 650, y: 45, w: 230, h: 1500 }
+const GRILL_Y0 = 17   // grill.png 源裁剪（560x398 新图，按 768 宽旧图等比换算）
+const GRILL_Y1 = 386
+const SAUSAGE_CROP = { x: 135, y: 9, w: 48, h: 312 }  // sausage.png 源裁剪（320x320 新图，按 1536 旧图等比换算）
 const SAUSAGE_ASPECT = SAUSAGE_CROP.w / SAUSAGE_CROP.h // ≈0.153
 
 const assets = { grill: null, tinted: [] }
@@ -352,6 +352,7 @@ const scene = {
   L: null,
   press: null,
   modal: null,
+  buyModal: null, // 补货弹窗 {n, maxN, cost, L}
 
   enter() {
     store.loadSave()
@@ -371,6 +372,7 @@ const scene = {
     this.viralDone = false
     this.bubbleT = 0
     this.modal = null
+    this.buyModal = null
     this.press = null
     this.uid = 1
     this.mode = 'grill'
@@ -380,7 +382,16 @@ const scene = {
     this.faultT = 0
     this.faultDone = false
     this.replantT = 0
-    this.flowBoost = store.state.nextNight.flow || 1
+    // 暗盘行情 → 今晚联动效应（淀粉成本/辣椒加成/客流/城管/小费）
+    const mfx = store.state.market && store.state.market.effects
+    this.mfx = mfx || { costMult: 1, chiliBonus: 0, spicePrizeMult: 1, flowMult: 1, tipHalf: false, copMult: 1, notes: [] }
+    this.flowBoost = (store.state.nextNight.flow || 1) * (this.mfx.flowMult || 1)
+    for (const note of this.mfx.notes || []) this.notice(note, 'info')
+    // 还款日前夜提醒：今晚多赚点，明晨要还钱
+    const dst = store.debtStatus()
+    if (dst.total > 0 && dst.daysLeft === 1) {
+      this.notice('明早要还第 ' + (store.state.debt.tier + 1) + ' 期 ¥' + dst.dueAmt + '，今晚多赚点！', 'warn')
+    }
     store.state.nextNight.flow = 1
     this.spiceOn = false
     this.haggleChance = 0.25
@@ -402,7 +413,9 @@ const scene = {
     if (!store.state.tutorialDone) this.startTutorial()
   },
 
-  leave() {},
+  leave() {
+    audio.sizzleOff() // 离开营业页必须停掉滋滋声
+  },
 
   // ================= 新手引导（时间暂停，真实操作教学） =================
   startTutorial() {
@@ -494,35 +507,53 @@ const scene = {
     // 气泡
     const pad = 14
     const bw = w - pad * 2
-    const lines = ui.wrapLines(ctx, st.text, bw - 28, 14)
-    const bh = 46 + lines.length * 22 + 26
-    let by = h * 0.40
+    const tutCuts = st.wait === 'cuts' // 教学撒料步：气泡贴底压缩，上方留给烤肠和计数字
+    const tSize2 = tutCuts ? 13 : 14
+    const lineH = tutCuts ? 20 : 22
+    const lines = ui.wrapLines(ctx, st.text, bw - 28, tSize2)
+    const bh = tutCuts ? 18 + lines.length * lineH + 52 : 46 + lines.length * lineH + 26
+    let by
     if (st.target === 'queue') by = h * 0.44
     else if (st.target === 'sell') by = h * 0.30
-    else if (st.target === 'sausage') by = h * 0.66
+    else if (tutCuts) by = h - bh - 12 // 贴底
+    else by = h * 0.40
     const bx = pad
     ui.fillRR(ctx, bx, by, bw, bh, 14, 'rgba(28,23,38,0.96)')
     ui.strokeRR(ctx, bx, by, bw, bh, 14, 'rgba(255,201,60,0.75)', 1.5)
     lines.forEach((ln, i) => {
-      ui.text(ctx, ln, bx + 14, by + 20 + i * 22, { size: 14, color: '#efe6f5' })
+      ui.text(ctx, ln, bx + 14, by + 14 + i * lineH, { size: tSize2, color: '#efe6f5' })
     })
-    const footY = by + bh - 18
-    // 步数
-    ui.text(ctx, '引导 ' + (this.tut.step + 1) + '/' + TUT_STEPS.length, bx + 14, footY, {
-      size: 11, color: ui.PAL.dim, baseline: 'middle'
-    })
-    // 跳过按钮
+    // 跳过按钮：撒料步固定到屏幕右上（避开气泡），其余步骤在气泡底行右侧
     const skipW = 86
-    const skipR = { x: bx + bw - skipW - 12, y: footY - 12, w: skipW, h: 24 }
+    const skipR = tutCuts
+      ? { x: w - pad - skipW - 8, y: 62, w: skipW, h: 26 }
+      : { x: bx + bw - skipW - 12, y: by + bh - 30, w: skipW, h: 24 }
     if (L) L.tutSkip = skipR
     ui.button(ctx, skipR.x, skipR.y, skipR.w, skipR.h, '跳过引导', {
       bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: ui.PAL.dim, size: 12, weight: 'normal', radius: 12
     })
-    // 提示语
-    const hint = st.wait === 'next' ? '轻点任意处继续' : st.wait === 'zone' ? '等白线进黄区，按「撒料」！' : '在烤肠上来回划！'
-    ui.text(ctx, hint, bx + bw / 2 - 8, footY, {
-      size: 12, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
-    })
+    if (tutCuts) {
+      // 「下一步」按钮：气泡内底部居中，独占一行（点它交付结账、进下一步）
+      const nb = { x: bx + bw / 2 - 75, y: by + bh - 44, w: 150, h: 34 }
+      if (L) L.tutNextBtn = nb
+      ui.button(ctx, nb.x, nb.y, nb.w, nb.h, '下一步 ▶', {
+        bg: '#ffd97a', border: '#fff3cf', color: '#3a2c12', size: 15, weight: 'bold', radius: 14
+      })
+      // 步数（气泡上方小字，不挤气泡内部）
+      ui.text(ctx, '引导 ' + (this.tut.step + 1) + '/' + TUT_STEPS.length, bx + 14, by - 12, {
+        size: 11, color: '#c9b8d8', baseline: 'middle', shadow: 'rgba(0,0,0,0.8)', shadowDy: 1
+      })
+    } else {
+      // 步数 + 提示语（底行）
+      const footY = by + bh - 18
+      ui.text(ctx, '引导 ' + (this.tut.step + 1) + '/' + TUT_STEPS.length, bx + 14, footY, {
+        size: 11, color: ui.PAL.dim, baseline: 'middle'
+      })
+      const hint = st.wait === 'next' ? '轻点任意处继续' : '等白线进黄区，按「撒料」！'
+      ui.text(ctx, hint, bx + bw / 2 - 8, footY, {
+        size: 12, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
+      })
+    }
 
     // 指向箭头（目标在气泡下方→下箭头；上方→上箭头）
     if (tr) {
@@ -548,45 +579,138 @@ const scene = {
     ctx.restore()
   },
 
-  // ================= 上一批新肠（按余额一次性进货，最多8根） =================
+  // ================= 香肠库存上炉（库存由玩家购买，1元/根；最多8根一批） =================
   startGrill() {
     const cost = store.effectiveCost()
-    const afford = Math.min(8, Math.floor((store.state.money + 1e-9) / cost))
     this.batchDone = 0
-    if (afford <= 0) {
-      // 破产：连一根肠都进不起 → 提示并重置存档
+    const stock = store.state.sausageStock || 0
+    if (stock <= 0) {
       this.batchOrder = []
       this.sg = null
       this.replantT = 0
-      if (!this.modal) {
-        this.modal = {
-          m: {
-            title: '破 产 了！',
-            lines: ['连一根肠都进不起了…', '存档重置，从头再来吧。'],
-            buttons: ['重新开始'],
-            buttonColors: ['#c22b1d'],
-            buttonSize: 15
-          },
-          onButton: () => {
-            store.resetSave()
-            SM.switch('menu')
+      // 没库存且也买不起一根 → 这一世又破产了，重启人生
+      if (store.state.money < cost) {
+        if (!this.modal) {
+          this.modal = {
+            m: {
+              title: '这 一 世 又 破 产 了！',
+              lines: ['香肠卖光了，兜里也空了…', '没关系，重生一次不容易——', '重启人生，从头再来！'],
+              buttons: ['重启人生'],
+              buttonColors: ['#c22b1d'],
+              buttonSize: 15
+            },
+            onButton: () => {
+              store.resetSave()
+              SM.switch('menu')
+            }
           }
+          audio.play('fail')
+          vibrate('heavy')
         }
-        audio.play('fail')
-        vibrate('heavy')
+        return
       }
+      this.notice('香肠没库存了！点下方「补货」买肠', 'bad')
       return
     }
-    // 整批成本一次性结算（100块进8根 = 扣6.4）
-    store.state.money -= cost * afford
-    this.night.cost += cost * afford
+    // 从库存取最多8根上一批（买肠时已扣钱，这里只做成本流水统计）
+    const n = Math.min(8, stock)
+    store.state.sausageStock -= n
+    this.night.cost += cost * n
     const order = [0, 1, 2, 3, 4, 5, 6, 7]
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       const tmp = order[i]; order[i] = order[j]; order[j] = tmp
     }
-    this.batchOrder = order.slice(0, afford)
+    this.batchOrder = order.slice(0, n)
     this.activateSausage(true)
+  },
+
+  // 补货弹窗：加减数量买肠（显示成本价与仓库容量）
+  openBuyModal() {
+    const cost = store.effectiveCost()
+    const room = store.stockCap() - (store.state.sausageStock || 0)
+    const afford = Math.floor((store.state.money + 1e-9) / cost)
+    const maxN = Math.min(room, afford)
+    if (maxN < 1) {
+      this.notice(room <= 0 ? '仓库满了！去商店升级「仓库扩容」' : '余额不够买肠了…', 'bad')
+      return
+    }
+    this.buyModal = { n: Math.min(10, maxN), maxN, cost, L: null }
+    audio.play('flip')
+  },
+
+  // 确认购买：扣款入库，空炉时自动上炉
+  applyBuy() {
+    const bm = this.buyModal
+    if (!bm) return
+    const got = store.buySausages(bm.n)
+    if (got > 0) {
+      this.night.cost += got * bm.cost
+      audio.play('place')
+      vibrate('light')
+      this.notice('补货 +' + got + ' 根（库存 ' + store.state.sausageStock + '/' + store.stockCap() + '）', 'good')
+      if (!this.sg && !this.replantT && !this.batchActive()) this.startGrill()
+    }
+    this.buyModal = null
+  },
+
+  // 补货弹窗点击：加减数量 / 购买 / 取消
+  buyModalTouch(x, y) {
+    const bm = this.buyModal
+    const L = bm.L
+    if (!L) return
+    const clampN = n => Math.max(1, Math.min(bm.maxN, n))
+    if (ui.hit(L.m10, x, y)) { bm.n = clampN(bm.n - 10); audio.play('flip') }
+    else if (ui.hit(L.m1, x, y)) { bm.n = clampN(bm.n - 1); audio.play('flip') }
+    else if (ui.hit(L.p1, x, y)) { bm.n = clampN(bm.n + 1); audio.play('flip') }
+    else if (ui.hit(L.p10, x, y)) { bm.n = clampN(bm.n + 10); audio.play('flip') }
+    else if (ui.hit(L.ok, x, y)) this.applyBuy()
+    else if (ui.hit(L.no, x, y)) this.buyModal = null
+  },
+
+  // 补货弹窗渲染
+  drawBuyModal(ctx, w, h) {
+    const bm = this.buyModal
+    const pw = Math.min(330, w - 36)
+    const px = (w - pw) / 2
+    const py = h * 0.27
+    const ph = 218
+    ctx.save()
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'
+    ctx.fillRect(0, 0, w, h)
+    ui.fillRR(ctx, px, py, pw, ph, 16, 'rgba(24,16,34,0.97)')
+    ui.strokeRR(ctx, px, py, pw, ph, 16, 'rgba(255,201,60,0.5)', 2)
+    ui.text(ctx, '补 货', w / 2, py + 26, {
+      size: 17, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
+    })
+    ui.text(ctx, '成本价 ¥' + fmt(bm.cost) + '/根 · 仓库 ' + (store.state.sausageStock || 0) + '/' + store.stockCap(), w / 2, py + 50, {
+      size: 12, color: ui.PAL.sub, align: 'center', baseline: 'middle'
+    })
+    ui.text(ctx, bm.n + ' 根', w / 2, py + 84, {
+      size: 30, weight: 'bold', color: '#ffe9a8', align: 'center', baseline: 'middle', shadow: '#000', shadowDy: 2
+    })
+    ui.text(ctx, '余额 ¥' + fmt(store.state.money) + ' · 最多可买 ' + bm.maxN + ' 根', w / 2, py + 108, {
+      size: 11, color: ui.PAL.dim, align: 'center', baseline: 'middle'
+    })
+    const bw4 = (pw - 40 - 30) / 4
+    const byy = py + 124
+    const labels = ['-10', '-1', '+1', '+10']
+    const keys = ['m10', 'm1', 'p1', 'p10']
+    const L = bm.L = {}
+    labels.forEach((lb, i) => {
+      const bx2 = px + 20 + i * (bw4 + 10)
+      L[keys[i]] = { x: bx2, y: byy, w: bw4, h: 34 }
+      ui.button(ctx, bx2, byy, bw4, 34, lb, {
+        bg: 'rgba(255,255,255,0.12)', border: 'rgba(255,255,255,0.3)', color: '#efe6f5', size: 14, radius: 10
+      })
+    })
+    L.ok = ui.button(ctx, px + 20, byy + 44, pw - 40 - 84, 36, '购买 ' + bm.n + ' 根 · ¥' + fmt(bm.n * bm.cost), {
+      bg: '#2f7a4a', color: '#fff', size: 14, radius: 12
+    })
+    L.no = ui.button(ctx, px + pw - 20 - 74, byy + 44, 74, 36, '取消', {
+      bg: 'rgba(255,255,255,0.1)', border: 'rgba(255,255,255,0.3)', color: '#cfc3da', size: 13, radius: 12
+    })
+    ctx.restore()
   },
 
   // 上下一根（first=本批第一根：竖线也重新起跑）
@@ -597,7 +721,7 @@ const scene = {
     }
     let special = null
     const ownedSp = (store.state.specials || []).filter(s => s !== 'plain')
-    if (ownedSp.length && Math.random() < 0.3) {
+    if (ownedSp.length && Math.random() < store.specialSpawnRate()) {
       special = ownedSp[Math.floor(Math.random() * ownedSp.length)]
     }
     this.sg = { id: this.uid++, a: 0, b: 0, side: 0, cuts: 0, toppings: [], special }
@@ -680,7 +804,9 @@ const scene = {
 
   onSellTap() {
     if (!this.sg) {
-      this.notice('铁板上没有肠，先等等', 'bad')
+      // 空炉：有库存直接补上炉，没库存提示去买
+      if ((store.state.sausageStock || 0) > 0) this.startGrill()
+      else this.notice('香肠没库存了！点下方「补货」买肠', 'bad')
       return false
     }
     if (!this.customers.length) {
@@ -770,6 +896,34 @@ const scene = {
     this.spiceOn = !this.spiceOn
     if (this.spiceOn) {
       this.notice('爆辣挑战已开启！顾客会来挑战：辣 / 特辣 / 爆辣', 'good')
+      // 首次开启：弹玩法引导
+      if (!store.state.guides.spice) {
+        store.state.guides.spice = true
+        store.save()
+        this.modal = {
+          m: {
+            title: '爆辣挑战 · 怎么玩',
+            lines: [
+              '开启后，夜市会来「辣 / 特辣 / 爆辣」',
+              '三挡挑战单（辣最弱、爆辣最猛）。',
+              '',
+              '1. 挑战单弹出时选「接受挑战」',
+              '2. 时机条照常踩黄/绿区开烤',
+              '3. 撒料子弹时间里在肠上划动——',
+              '   每划一次加一层辣椒',
+              '4. 撒够起步层数（辣20/特辣30/爆辣40）',
+              '   → 辣翻他，拿奖金！超的层数越多赚越多',
+              '5. 撒不够 → 顾客扛住，你赔赌注',
+              '   （辣15 / 特辣40 / 爆辣120 元）',
+              '',
+              '手头的普通单照常卖，随时可关'
+            ],
+            confirmLabel: '知道了，来者不拒', confirmColor: '#ffd97a', confirmText: '#3a2c12', cancelLabel: '先关掉，回头再玩'
+          },
+          onConfirm: () => { /* 保持开启 */ },
+          onCancel: () => { this.spiceOn = false; this.notice('已关闭爆辣挑战，想玩再开', 'good') }
+        }
+      }
     } else {
       this.notice('爆辣挑战已关闭，不再来新挑战单（手头的照常）', 'good')
     }
@@ -833,7 +987,8 @@ const scene = {
   updateBullet(dt) {
     const b = this.bullet
     b.clock += dt
-    b.timeLeft -= dt
+    // 教学撒料步：不限时（倒计时冻结），玩家点「下一步」才结束
+    if (!(this.tut.on && this.tutStep().wait === 'cuts')) b.timeLeft -= dt
     b.scale += (1 - b.scale) * Math.min(1, dt * 9)
     // 拉锯条推进动画：撒一层往右缓动一格
     if (b.type === 'spice' && b.defendBase) {
@@ -906,11 +1061,14 @@ const scene = {
     // 每撒一次加 0.1 × 本单撒过的调料种类数（一种调料每次+0.1，两种+0.2……）
     const kinds = Math.max(1, new Set(b.seasons || []).size)
     let bonus = b.cuts * 0.1 * kinds
-    bonus *= store.recipePassiveMult()
+    // 辣椒行情联动：辣椒大涨的晚上，撒辣椒每刀 +0.05
+    if (this.mfx && this.mfx.chiliBonus) {
+      bonus += this.mfx.chiliBonus * (b.seasons || []).filter(nm => nm === '辣椒粉').length
+    }
     bonus *= store.qualityMult()
+    bonus *= store.marinadeMult() // 秘制腌料：撒料附加费加成
     if (b.green) bonus *= 1.3
     if (sg && sg.special && SPECIALS[sg.special]) bonus *= SPECIALS[sg.special].mult
-    if (c.flavor) bonus *= c.flavor.mult
     const cm = (b.combo || 0) >= 10 ? 3 : (b.combo || 0) >= 5 ? 2 : 1 // 连击：×5 双倍、×10 三倍
     bonus *= cm
     const pay = Math.round((base + bonus) * 10) / 10
@@ -938,13 +1096,7 @@ const scene = {
     if (Math.random() < 0.12) {
       this.notice(STORY_LINES[Math.floor(Math.random() * STORY_LINES.length)], 'good')
     }
-    if (c.flavor) this.notice('〔' + c.flavor.name + '风味〕真香！', 'good')
 
-    const newRecipes = store.checkRecipes()
-    if (newRecipes.length) {
-      const name = newRecipes[0].name
-      setTimeout(() => { SM.G.showText('解锁猎奇配方：' + name) }, 400)
-    }
     store.customerUnlocked(store.CUSTOMERS.find(x => x.id === c.def.id))
 
     if (c.orderLeft <= 0) {
@@ -994,10 +1146,10 @@ const scene = {
     const layers = b.layers
     const tier = SPICE_TIERS[b.tier != null ? b.tier : SPICE_TIERS.length - 1]
 
-    // 正常交付款
+    // 正常交付款（行情崩的晚上小费减半）
     let pay = store.sausagePrice() * c.def.tip * store.qualityMult()
+    if (this.mfx && this.mfx.tipHalf) pay *= 0.5
     if (b.sgSpecial && SPECIALS[b.sgSpecial]) pay *= SPECIALS[b.sgSpecial].mult
-    if (c.flavor) pay *= c.flavor.mult
     pay = Math.max(1, Math.round(pay))
     store.state.money += pay
     this.night.revenue += pay
@@ -1022,9 +1174,9 @@ const scene = {
       audio.play('fail')
       vibrate('medium')
     } else {
-      // 撒够起步层数：辣翻他 → 基础奖金 + 超出部分每层加钱（超过越多钱越多）
+      // 撒够起步层数：辣翻他 → 基础奖金 + 超出部分每层加钱（辣椒行情 ×1.2）
       const extra = layers - tier.base
-      const prize = tier.prize + extra * 10 * tier.betMult
+      const prize = Math.round((tier.prize + extra * 10 * tier.betMult) * (this.mfx ? (this.mfx.spicePrizeMult || 1) : 1) * 10) / 10
       store.state.money += prize
       this.night.revenue += prize
       this.resultBanner = { text: '【' + tier.name + '】撒了 ' + layers + ' 层辣翻他！奖金 +' + prize + ' 元', color: '#2f7a4a', life: 2.6 }
@@ -1034,11 +1186,6 @@ const scene = {
       vibrate('medium')
     }
 
-    const newRecipes = store.checkRecipes()
-    if (newRecipes.length) {
-      const name = newRecipes[0].name
-      setTimeout(() => { SM.G.showText('解锁猎奇配方：' + name) }, 400)
-    }
     if (c.orderLeft <= 0) {
       c.leaving = true
       const uid = c.uid
@@ -1090,6 +1237,17 @@ const scene = {
       color: sp.color,
       x: mx + (Math.random() - 0.5) * 30,
       y: my - 16,
+      vx: 0, vy: -70,
+      life: 0.9
+    })
+    // 撒一次钱多一毛：加价飘字（0.1 × 本单撒过的种类数，和 deliverCut 结算一致）
+    const kindsNow = Math.max(1, new Set(b.seasons || []).size)
+    this.particles.push({
+      kind: 'text',
+      text: '+' + (Math.round(0.1 * kindsNow * 10) / 10) + '元',
+      color: '#ffd97a',
+      x: mx + 40,
+      y: my - 2,
       vx: 0, vy: -70,
       life: 0.9
     })
@@ -1198,6 +1356,11 @@ const scene = {
 
   // ================= 主逻辑 =================
   update(dt) {
+    // 滋滋冒油循环：烤肠在火上且非教学时开启
+    if (this.sg && !this.tut.on) audio.sizzleOn()
+    else audio.sizzleOff()
+    // 补货弹窗：暂停夜晚
+    if (this.buyModal) return
     // 限时抉择倒计时
     if (this.modal) {
       if (this.modal.m.life != null) {
@@ -1272,7 +1435,7 @@ const scene = {
     }
 
     // 突发事件：天气突变
-    if (!this.weatherShifted && this.elapsed > 70 && Math.random() < 0.004) {
+    if (!this.weatherShifted && this.elapsed > 28 && Math.random() < 0.006) {
       this.weatherShifted = true
       if (this.weather === '晴') {
         this.weather = '小雨'
@@ -1285,7 +1448,7 @@ const scene = {
       }
     }
     // 突发事件：突然排队
-    if (!this.surgeDone && this.elapsed > 40 && Math.random() < 0.003) {
+    if (!this.surgeDone && this.elapsed > 25 && Math.random() < 0.0045) {
       this.surgeDone = true
       for (let k = 0; k < 2; k++) {
         if (this.customers.length < this.maxQueue()) this.spawnCustomer()
@@ -1293,7 +1456,7 @@ const scene = {
       this.notice('排队了！快烤！', 'good')
     }
     // 突发事件：设备故障（竖线加速）
-    if (this.faultT <= 0 && !this.faultDone && this.elapsed > 55 && this.elapsed < 115 && Math.random() < 0.0025) {
+    if (this.faultT <= 0 && !this.faultDone && this.elapsed > 18 && this.elapsed < 43 && Math.random() < 0.0038) {
       this.faultT = 4
       this.faultDone = true
       this.notice('电压不稳，时机条乱窜！', 'bad')
@@ -1309,12 +1472,12 @@ const scene = {
       this.spawnTimer -= dt
       if (this.spawnTimer <= 0 && this.customers.length < this.maxQueue()) {
         this.spawnCustomer()
-        const base = (4.5 + Math.random() * 2.5) / (this.weatherMult * this.flowBoost)
+        const base = (2.6 + Math.random() * 1.4) / (this.weatherMult * this.flowBoost)
         const boost = this.event && this.event.type === 'viral' ? 0.35 : 1
         this.spawnTimer = base * boost
       }
     }
-    const pf = store.pricePatienceFactor()
+    const pf = store.patienceMult()
     for (let i = this.customers.length - 1; i >= 0; i--) {
       const c = this.customers[i]
       if (c.leaving) continue
@@ -1399,7 +1562,7 @@ const scene = {
       return
     }
     const p = this.elapsed / NIGHT_LEN
-    if (this.copCount < 3 && this.copCd <= 0 && p > 0.2 && p < 0.88 && Math.random() < 0.04) {
+    if (this.copCount < 3 && this.copCd <= 0 && p > 0.2 && p < 0.88 && Math.random() < 0.04 * (this.mfx ? (this.mfx.copMult || 1) : 1)) {
       this.copCount++
       this.copCd = 30 + Math.random() * 25 // 30~55秒冷却，不能连着来
       this.event = { type: 'cop', remain: 7, mode: null, fined: false }
@@ -1601,9 +1764,10 @@ const scene = {
       const sp = pool[Math.floor(Math.random() * pool.length)]
       b.multiSeasons[i].push(sp.name)
       this.lastSprinkle = sp.name // 飞溅粒子颜色跟随当前调料
-      // 每根各算各的种类数：这一刀的附加 = 0.1 × 该根撒过的种类数
+      // 每根各算各的种类数：这一刀的附加 = 0.1 × 该根撒过的种类数（腌料升级加成）
       const kindsI = Math.max(1, new Set(b.multiSeasons[i]).size)
-      b.seasonBonus = (b.seasonBonus || 0) + 0.1 * kindsI
+      b.seasonBonus = (b.seasonBonus || 0) + 0.1 * kindsI * store.marinadeMult()
+        + (this.mfx && this.mfx.chiliBonus && sp.name === '辣椒粉' ? this.mfx.chiliBonus : 0)
     }
     // 每根命中的肠都弹 +0.1 飘字（kind:text，和单根撒料同款渲染）
     for (const i of hits) {
@@ -1633,6 +1797,23 @@ const scene = {
     audio.play('cut')
     // 震动反馈：一锅出每次划中都有明显震动，划过多根更重
     vibrate(hits.length >= 2 ? 'heavy' : 'medium')
+  },
+
+  // 调料飞溅迸发（一锅出命中点的小水花：8~10 颗彩色液滴向四周溅开）
+  fxBurst(x, y, color) {
+    for (let i = 0; i < 9; i++) {
+      const ang = Math.random() * Math.PI * 2
+      const sp = 80 + Math.random() * 160
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 10,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp - 60,
+        life: 0.35 + Math.random() * 0.3,
+        color: color || '#ffd97a',
+        size: 1 + Math.random() * 2
+      })
+    }
   },
 
   // 一锅出结算：每根 = 基础卖价 + 本根撒料次数 × 0.1 × 本根撒过的调料种类数（与单根同规则）
@@ -1682,7 +1863,6 @@ const scene = {
       challenge = true
       tier = Math.floor(Math.random() * SPICE_TIERS.length)
     }
-    const flavor = store.pickFlavor(this.weather)
     const patience = def.patience / viralBoost * (challenge ? 1.3 : 1)
     const cust = {
       uid: this.uid++,
@@ -1692,15 +1872,9 @@ const scene = {
       maxPatience: patience,
       leaving: false,
       challenge,
-      tier,
-      flavor
+      tier
     }
     this.customers.push(cust)
-    // 风味单到来：顶部横幅明显提示
-    if (cust.flavor && !this.topBanner) {
-      const fr = store.RESEARCH.find(r => r.id === cust.flavor.id)
-      this.topBanner = { text: cust.flavor.name + '风味肠来了！！！', color: (fr && fr.color) || '#7c5c2e', life: 2.2 }
-    }
     // 挑战单到来：弹出是否接受（弹窗被占用时由 update 每帧补弹）
     if (challenge) {
       cust.challengeAsked = false
@@ -1740,7 +1914,6 @@ const scene = {
     const bonus = store.state.nextNight.payout || 0
     if (bonus) store.state.money += bonus
     store.state.nextNight = { flow: 1, payout: 0 }
-    store.state.prep = { clean: false, fresh: 0 }
 
     const profit = this.night.revenue - this.night.cost - this.night.fines - this.night.bets + bonus
 
@@ -1789,7 +1962,7 @@ const scene = {
 
   // ================= 触摸 =================
   down(x, y) {
-    if (this.modal) return
+    if (this.modal || this.buyModal) return
     this.press = { x, y }
     if (this.mode === 'bullet' && this.bullet) {
       this.bullet.lastX = x
@@ -1799,13 +1972,18 @@ const scene = {
   },
 
   move(x, y) {
-    if (this.modal || this.mode !== 'bullet' || !this.bullet) return
+    if (this.modal || this.buyModal || this.mode !== 'bullet' || !this.bullet) return
     const b = this.bullet
     if (b.type === 'spice') this.sprinkleAt(x, y)
     else this.cutAt(x, y) // cut / allin（一锅出）都走划动撒料
   },
 
   up(x, y) {
+    // 补货弹窗优先
+    if (this.buyModal) {
+      this.buyModalTouch(x, y)
+      return
+    }
     if (this.modal) {
       const r = ui.modalTouch(this.modal.m, this.modal.L, x, y)
       if (typeof r === 'number') {
@@ -1824,8 +2002,14 @@ const scene = {
     // 新手引导：接管点击（跳过 / 继续文字步 / 教学步只放行目标操作）
     if (this.tut.on) {
       const st = this.tutStep()
-      if (this.mode === 'bullet') return // 划动撒料交给 move
+      // 跳过按钮任何步骤（含划动撒料）都可点，必须在 bullet 拦截之前判
       if (this.L && this.L.tutSkip && ui.hit(this.L.tutSkip, x, y)) { this.tutFinish(); return }
+      // 教学撒料步的「下一步」：结束子弹时间、交付结账（finishBullet 内自动进下一步）
+      if (st.wait === 'cuts' && this.mode === 'bullet' && this.L && this.L.tutNextBtn && ui.hit(this.L.tutNextBtn, x, y)) {
+        this.finishBullet()
+        return
+      }
+      if (this.mode === 'bullet') return // 划动撒料交给 move
       if (st.wait === 'next') { this.tutNext(); return }
       if (st.wait === 'zone') {
         if (this.L && this.L.sell && ui.hit(this.L.sell, x, y)) this.onSellTap()
@@ -1839,6 +2023,7 @@ const scene = {
     this.press = null
     if (!p || !this.L) return
     if (Math.abs(x - p.x) > 30 || Math.abs(y - p.y) > 30) return
+    if (this.L.buySaus && ui.hit(this.L.buySaus, x, y)) { this.openBuyModal(); return }
     if (this.L.sell && ui.hit(this.L.sell, x, y)) { this.onSellTap(); return }
     if (this.L.spice && ui.hit(this.L.spice, x, y)) { this.onSpiceTap(); return }
     if (this.L.close && ui.hit(this.L.close, x, y)) this.confirmClose()
@@ -1895,7 +2080,7 @@ const scene = {
     if (tableY < 0) ui.bg(ctx, w, h)
     const L = this.L = {
       sgRects: [], customers: [],
-      bar: null, close: null, sell: null, load: null, spice: null
+      bar: null, close: null, sell: null, load: null, spice: null, buySaus: null
     }
     const pad = 10
 
@@ -1921,6 +2106,12 @@ const scene = {
     })
     ui.text(ctx, '流水 ¥' + fmt(this.night.revenue), w - pad, 48, {
       size: 11, color: '#b7a9c4', align: 'right', baseline: 'middle'
+    })
+    // 香肠库存数（余额旁边）：没库存变红提醒，补货按钮在底部收摊旁边
+    const stockN = store.state.sausageStock || 0
+    ui.text(ctx, '肠×' + stockN + '/' + store.stockCap(), w - pad - 100, 26, {
+      size: 13, weight: 'bold', color: stockN > 0 ? '#e8b96a' : '#ff6a5a',
+      align: 'right', baseline: 'middle', shadow: '#000', shadowDy: 1
     })
 
     // ---------- 顾客队列 ----------
@@ -1960,12 +2151,7 @@ const scene = {
         ui.text(ctx, c.def.name, ax, rect.y + 60, {
           size: 11, color: '#efe6f5', align: 'center', baseline: 'middle'
         })
-        if (c.flavor) {
-          ui.text(ctx, c.flavor.name + '味', ax, rect.y + 76, {
-            size: 10, weight: 'bold', color: ui.PAL.amber, align: 'center', baseline: 'middle'
-          })
-        }
-        ui.text(ctx, '×' + c.orderLeft, ax, rect.y + 96, {
+        ui.text(ctx, '×' + c.orderLeft, ax, rect.y + 88, {
           size: 19, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
         })
         ui.bar(ctx, rect.x + 10, rect.y + rect.h - 16, rect.w - 20, 7, ratio, patienceColor(ratio))
@@ -2048,9 +2234,9 @@ const scene = {
     ui.roundRect(ctx, gxx, gyy, gww, grillH, 14)
     ctx.clip()
     if (assets.grill) {
-      // 单根时整盘铺满、第5槽对齐面板中心
-      const sx0 = 38
-      const sw0 = 692
+      // 单根时整盘铺满、第5槽对齐面板中心（560 宽新图，按旧 768 图等比换算：38/692 → 28/505）
+      const sx0 = 28
+      const sw0 = 505
       ctx.drawImage(assets.grill, sx0, GRILL_Y0, sw0, GRILL_Y1 - GRILL_Y0, gxx, gyy, gww, grillH)
     } else {
       ctx.fillStyle = '#221c18'
@@ -2315,24 +2501,25 @@ const scene = {
 
     hy += 48 + 8
 
-    // 第三行：爆辣挑战（左）+ 收摊（右），横排各占一半
+    // 第三行：爆辣挑战（左）+ 收摊（中）+ 补货（右）
     const spiceOn = this.spiceOn
-    const halfW = (rowW - 8) / 2
+    const w1 = Math.round(rowW * 0.4)
+    const w23 = Math.round((rowW - w1 - 16) / 2)
     const spiceX = pad
     const spiceY = hy
     const spiceH = 40
-    L.spice = { x: spiceX, y: spiceY, w: halfW, h: spiceH }
-    ui.fillRR(ctx, spiceX, spiceY, halfW, spiceH, 13, 'rgba(210,31,16,0.95)')
-    ui.strokeRR(ctx, spiceX, spiceY, halfW, spiceH, 13,
+    L.spice = { x: spiceX, y: spiceY, w: w1, h: spiceH }
+    ui.fillRR(ctx, spiceX, spiceY, w1, spiceH, 13, 'rgba(210,31,16,0.95)')
+    ui.strokeRR(ctx, spiceX, spiceY, w1, spiceH, 13,
       spiceOn ? '#ffd97a' : 'rgba(255,255,255,0.3)', 1)
     const spiceColor = '#ffe9c9'
     ;['爆', '辣', '挑', '战'].forEach((ch, i) => {
-      ui.text(ctx, ch, spiceX + 20 + i * 21, spiceY + spiceH / 2, {
-        size: 15, weight: 'bold', color: spiceColor, align: 'center', baseline: 'middle'
+      ui.text(ctx, ch, spiceX + 16 + i * 20, spiceY + spiceH / 2, {
+        size: 14, weight: 'bold', color: spiceColor, align: 'center', baseline: 'middle'
       })
     })
-    ui.text(ctx, spiceOn ? '开' : '关', spiceX + halfW - 26, spiceY + spiceH / 2, {
-      size: 15, weight: 'bold', color: spiceOn ? '#ffd97a' : '#ffd0c0',
+    ui.text(ctx, spiceOn ? '开' : '关', spiceX + w1 - 24, spiceY + spiceH / 2, {
+      size: 14, weight: 'bold', color: spiceOn ? '#ffd97a' : '#ffd0c0',
       align: 'center', baseline: 'middle'
     })
     if (spiceOn) {
@@ -2340,12 +2527,19 @@ const scene = {
       const a = 0.35 + Math.sin(G.time * 5) * 0.25
       ctx.save()
       ctx.globalAlpha = a
-      ui.strokeRR(ctx, spiceX, spiceY, halfW, spiceH, 13, '#ffd97a', 2)
+      ui.strokeRR(ctx, spiceX, spiceY, w1, spiceH, 13, '#ffd97a', 2)
       ctx.restore()
     }
-    // 收摊：第三行右格
-    L.close = ui.button(ctx, spiceX + halfW + 8, spiceY, halfW, spiceH, '收摊', {
+    // 收摊：第三行中格
+    L.close = ui.button(ctx, spiceX + w1 + 8, spiceY, w23, spiceH, '收摊', {
       bg: 'rgba(0,0,0,0.55)', border: 'rgba(255,255,255,0.25)', color: '#cfc3da', size: 15, radius: 13
+    })
+    // 补货：第三行右格（点开弹窗输入数量买肠）
+    const stockNow = store.state.sausageStock || 0
+    L.buySaus = ui.button(ctx, spiceX + w1 + w23 + 16, spiceY, w23, spiceH,
+      '补货 ' + stockNow + '/' + store.stockCap(), {
+      bg: stockNow > 0 ? 'rgba(20,46,30,0.85)' : 'rgba(194,43,29,0.9)',
+      border: 'rgba(255,201,60,0.45)', color: '#ffe9a8', size: 13, radius: 13
     })
     hy += spiceH + 8
 
@@ -2365,6 +2559,8 @@ const scene = {
 
     // ---------- 新手引导（最上层） ----------
     if (this.tut.on) this.drawTut(ctx, w, h, L)
+    // 补货弹窗（最上层）
+    if (this.buyModal) this.drawBuyModal(ctx, w, h)
   },
 
   // ================= 子弹时间渲染 =================
@@ -2382,8 +2578,10 @@ const scene = {
       })
     }
     const timeColor = b.fury ? '#ff7a5c' : b.green ? '#7fe0a0' : '#ffd97a'
-    ui.text(ctx, b.timeLeft.toFixed(1) + 's', w / 2, h * 0.115, {
-      size: 44, weight: 'bold', color: timeColor,
+    // 教学撒料步不限时：显示「练习中」代替秒数
+    const tutCuts = this.tut.on && this.tutStep().wait === 'cuts'
+    ui.text(ctx, tutCuts ? '练 习 中' : b.timeLeft.toFixed(1) + 's', w / 2, h * 0.115, {
+      size: tutCuts ? 30 : 44, weight: 'bold', color: timeColor,
       align: 'center', baseline: 'middle', shadow: '#000', shadowDy: 3
     })
 
@@ -2428,95 +2626,6 @@ const scene = {
     for (let ri = 0; ri < rects.length; ri++) {
     const r = rects[ri]
     this.drawSausage(ctx, r.x, r.y, r.w, r.h, fake, b.clock, true, b.grade || 0)
-    // 风味配料：顾客点的风味先落到肠上（酸笋/榴莲/火鸡面/冰爽/巧克力）
-    if (b.c && b.c.flavor) {
-      // 风味色光晕：环绕肠身呼吸脉动
-      const glowRGB = { luosifen: '232,212,138', liulian: '245,216,74', turkey: '232,53,31', ice: '168,236,255', choco: '140,90,50' }
-      const gc = glowRGB[b.c.flavor.id] || '255,220,150'
-      const gLv = b.grade || 0
-      const gA = 0.3 + Math.sin(b.clock * 5) * 0.13 + (gLv >= 2 ? 0.16 : gLv >= 1 ? 0.07 : 0)
-      ctx.save()
-      ctx.globalCompositeOperation = 'lighter'
-      const fglow = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h * 0.42, 4, r.x + r.w / 2, r.y + r.h * 0.42, r.w * 1.7)
-      fglow.addColorStop(0, 'rgba(' + gc + ',' + gA.toFixed(3) + ')')
-      fglow.addColorStop(1, 'rgba(' + gc + ',0)')
-      ctx.fillStyle = fglow
-      ctx.fillRect(r.x - r.w, r.y - r.h * 0.5, r.w * 3, r.h * 2)
-      ctx.restore()
-      if (gLv >= 2) {
-        // 完美档专属氛围：气流/冰碴/火星按风味色上升盘旋
-        const gcol = { luosifen: '#d8b45a', liulian: '#f5d84a', turkey: '#ff6a3c', ice: '#cfeeff', choco: '#7a4a22' }[b.c.flavor.id] || '#ffe9b0'
-        for (let k = 0; k < 6; k++) {
-          const ph = ((b.clock * 0.8) + k * 0.17) % 1
-          ctx.save()
-          ctx.globalAlpha = (1 - ph) * 0.85
-          ctx.fillStyle = gcol
-          ctx.beginPath()
-          ctx.arc(r.x + r.w * (0.2 + (k % 3) * 0.3) + Math.sin(b.clock * 3 + k) * 5, r.y + r.h * 0.78 - ph * r.h * 0.72, 2 + (k % 2), 0, Math.PI * 2)
-          ctx.fill()
-          ctx.restore()
-        }
-      }
-      const bodyH3 = r.h * 0.75
-      ctx.save()
-      ui.roundRect(ctx, r.x, r.y, r.w, bodyH3, r.w * 0.45)
-      ctx.clip()
-      // 配料发风味色光，随时间轻微浮动、呼吸明暗
-      ctx.shadowColor = 'rgba(' + gc + ',0.95)'
-      ctx.shadowBlur = 5
-      const frand = (i) => {
-        const v = Math.sin(i * 91.7 + 47.3) * 43758.5453
-        return v - Math.floor(v)
-      }
-      const fid = b.c.flavor.id
-      const fnN = gLv >= 2 ? 10 : gLv >= 1 ? 7 : 5
-      for (let k = 0; k < fnN; k++) {
-        const px = r.x + (0.18 + frand(k * 13) * 0.64) * r.w
-        const py = r.y + (0.08 + frand(k * 13 + 5) * 0.72) * bodyH3 + Math.sin(b.clock * 3 + k) * 1.5
-        const rr = 1.6 + frand(k * 13 + 9) * 2.4
-        ctx.globalAlpha = 0.85 + Math.sin(b.clock * 4 + k) * 0.15
-        if (fid === 'luosifen') {
-          // 酸笋：淡黄细丝
-          ctx.strokeStyle = '#e8d48a'
-          ctx.lineWidth = Math.max(1.4, rr * 0.8)
-          ctx.lineCap = 'round'
-          ctx.beginPath()
-          ctx.moveTo(px, py)
-          ctx.lineTo(px + rr * 2.6, py + (frand(k * 13 + 3) - 0.5) * rr * 2.4)
-          ctx.stroke()
-        } else if (fid === 'liulian') {
-          // 榴莲：奶黄果肉块
-          ctx.fillStyle = '#f5d84a'
-          ctx.beginPath()
-          ctx.ellipse(px, py, rr * 1.5, rr * 1.1, frand(k * 13 + 7) * 3, 0, Math.PI * 2)
-          ctx.fill()
-        } else if (fid === 'turkey') {
-          // 火鸡面：红油辣条
-          ctx.strokeStyle = '#e8351f'
-          ctx.lineWidth = Math.max(1.4, rr * 0.9)
-          ctx.lineCap = 'round'
-          ctx.beginPath()
-          ctx.moveTo(px - rr, py)
-          ctx.lineTo(px + rr * 2, py + (frand(k * 13 + 3) - 0.5) * rr * 1.6)
-          ctx.stroke()
-        } else if (fid === 'ice') {
-          // 冰爽：蓝色晶粒
-          ctx.fillStyle = '#a8ecff'
-          ctx.save()
-          ctx.translate(px, py)
-          ctx.rotate(Math.PI / 4)
-          ctx.fillRect(-rr, -rr, rr * 2, rr * 2)
-          ctx.restore()
-        } else if (fid === 'choco') {
-          // 巧克力：褐色斑块
-          ctx.fillStyle = '#5c3317'
-          ctx.beginPath()
-          ctx.ellipse(px, py, rr * 1.4, rr, frand(k * 13 + 7) * 3, 0, Math.PI * 2)
-          ctx.fill()
-        }
-      }
-      ctx.restore()
-    }
     // 撒料效果：随机调料落在肠身上（粉=颗粒 / 酱=小长条）
     const seas = (b.type === 'allin' && b.multiSeasons) ? b.multiSeasons[ri] : b.seasons
     if ((b.type === 'cut' || b.type === 'allin') && seas && seas.length) {
@@ -2716,16 +2825,6 @@ const scene = {
       ctx.restore()
     }
 
-    // 风味徽章：子弹时间里明显提示本单风味
-    if (b.c && b.c.flavor) {
-      const fw = 148
-      ui.fillRR(ctx, w / 2 - fw / 2, h * 0.678, fw, 27, 13.5, 'rgba(18,12,7,0.82)')
-      ui.strokeRR(ctx, w / 2 - fw / 2, h * 0.678, fw, 27, 13.5, '#ffd97a', 1.5)
-      ui.text(ctx, '【' + b.c.flavor.name + '风味】', w / 2, h * 0.678 + 14, {
-        size: 14, weight: 'bold', color: '#ffe9b0', align: 'center', baseline: 'middle'
-      })
-    }
-
     // 计数
     if (b.type === 'allin') {
       const earnedA = (b.seasonBonus || 0).toFixed(1)
@@ -2740,8 +2839,10 @@ const scene = {
     } else if (b.type === 'cut') {
       const kinds = Math.max(1, new Set(b.seasons || []).size)
       const earned = (b.cuts * 0.1 * kinds).toFixed(1)
+      // 教学撒料步：底部被引导气泡占住，计数字移到烤肠上方小字显示，规则行省掉（气泡里已讲）
+      const tutCuts = this.tut.on && this.tutStep().wait === 'cuts'
       // COMBO 连击显示：连击 5 起亮出，金色闪烁
-      if ((b.combo || 0) >= 5) {
+      if ((b.combo || 0) >= 5 && !tutCuts) {
         ctx.save()
         ctx.globalAlpha = 0.7 + 0.3 * Math.sin(G.time * 10)
         ui.text(ctx, 'COMBO ×' + b.combo, w / 2, h * 0.715, {
@@ -2750,13 +2851,16 @@ const scene = {
         })
         ctx.restore()
       }
-      ui.text(ctx, b.cuts + ' 次  +' + earned + ' 元', w / 2, h * 0.78, {
+      // 计数字保持底部原位（教学时气泡贴底，只轻微上移让位）
+      ui.text(ctx, b.cuts + ' 次  +' + earned + ' 元', w / 2, tutCuts ? h * 0.74 : h * 0.78, {
         size: 46, weight: 'bold', color: '#ffd97a',
         align: 'center', baseline: 'middle', shadow: '#000', shadowDy: 3
       })
-      ui.text(ctx, '基础 ' + store.sausagePrice() + ' 元 + 每撒一次 +' + (0.1 * kinds).toFixed(1) + ' 元（' + kinds + ' 种调料）', w / 2, h * 0.85, {
-        size: 15, color: '#ffe9b0', align: 'center', baseline: 'middle'
-      })
+      if (!tutCuts) {
+        ui.text(ctx, '基础 ' + store.sausagePrice() + ' 元 + 每撒一次 +' + (0.1 * kinds).toFixed(1) + ' 元（' + kinds + ' 种调料）', w / 2, h * 0.85, {
+          size: 15, color: '#ffe9b0', align: 'center', baseline: 'middle'
+        })
+      }
     } else {
       const tier = SPICE_TIERS[b.tier != null ? b.tier : SPICE_TIERS.length - 1]
       // 拉锯条：条贴在烤肠正下方，标签在条下方两侧，大数字与说明依次下移（互不重叠）
@@ -2796,8 +2900,8 @@ const scene = {
       })
     }
 
-    // ---------- 新手引导（最上层，撒料步） ----------
-    if (this.tut.on) this.drawTut(ctx, w, h, null)
+    // ---------- 新手引导（最上层，撒料步；传 L 存跳过按钮命中区） ----------
+    if (this.tut.on) this.drawTut(ctx, w, h, this.L)
   },
 
   // 冲刺集中线背景 + 冲刺速度线

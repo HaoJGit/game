@@ -4,9 +4,9 @@
 const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
 
 const PAL = {
-  bgTop: '#07060d',
-  bgMid: '#171220',
-  bgBot: '#241a12',
+  bgTop: '#141024',
+  bgMid: '#231734',
+  bgBot: '#33203a',
   gold: '#ffd97a',
   amber: '#ffc93c',
   red: '#d92b1f',
@@ -93,6 +93,16 @@ function bg(ctx, W, H) {
   g.addColorStop(1, PAL.bgBot)
   ctx.fillStyle = g
   ctx.fillRect(0, 0, W, H)
+  // 星星（确定性伪随机，静态不闪）
+  ctx.fillStyle = 'rgba(255,244,214,0.5)'
+  for (let i = 0; i < 46; i++) {
+    const sx = ((i * 97 + 31) % 100) / 100 * W
+    const sy = ((i * 57 + 13) % 100) / 100 * H * 0.6
+    const sr = (i % 3) * 0.5 + 0.8
+    ctx.beginPath()
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2)
+    ctx.fill()
+  }
 }
 
 // 夜市灯泡
@@ -222,7 +232,7 @@ function drawModal(ctx, W, H, m, L) {
       bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: PAL.sub, size: 15
     })
     button(ctx, L.confirm.x, L.confirm.y, L.confirm.w, L.confirm.h, m.confirmLabel || '确定', {
-      bg: m.confirmColor || '#e0452f', color: '#fff', size: 15
+      bg: m.confirmColor || '#e0452f', color: m.confirmText || '#fff', size: 15
     })
   }
   ctx.restore()

@@ -169,7 +169,7 @@ const scene = {
       const steps = this.guideSteps()
       const st = steps[this.guide.idx]
       this.L.guideSkip = ui.drawGuide(ctx, w, h, {
-        text: st.text, rect: st.rect(), idx: this.guide.idx, total: steps.length, time: G.time
+        text: st.text, rect: st.rect ? st.rect() : null, idx: this.guide.idx, total: steps.length, time: G.time
       })
     }
   },

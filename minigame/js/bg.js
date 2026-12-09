@@ -42,8 +42,8 @@ function cover(ctx, n, w, h) {
 
 // 摆摊背景：把「桌面边缘」(图内高度比例) 对齐到屏幕 edgeY，并保证铺满。
 // 返回烤具应摆放的 y（桌面靠下一截，避开调料瓶），图片未就绪返回 -1。
-const TABLE_EDGE_R = 0.423  // 桌沿在原图中的高度比例
-const BOTTLE_BOT_R = 0.55   // 调料瓶底部在原图中的高度比例
+const TABLE_EDGE_R = 0.376  // 桌沿在原图中的高度比例（用户裁剪版 720x1212：brownRatio 探测 456/1212）
+const BOTTLE_BOT_R = 0.514  // 调料瓶底部在原图中的高度比例（用户裁剪版：白贴纸描边探测 623/1212）
 
 function stall(ctx, w, h) {
   const img = imgs.stall

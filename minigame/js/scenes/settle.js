@@ -4,6 +4,7 @@
 const SM = require('../scene.js')
 const store = require('../store.js')
 const ui = require('../ui.js')
+const audio = require('../audio.js')
 
 const scene = {
   sc: new ui.Scroller(),
@@ -11,8 +12,48 @@ const scene = {
   press: null,
 
   enter() {
+    audio.sizzleOff() // 保险：收摊后滋滋声必须停
+    audio.setBgmScene('cute')
     this.sc.off = 0
     this.press = null
+    this.modal = null
+    // 阶段还款到期：先接催款电话（还不上 → 破产重生），电话打完再回来弹老刘
+    if (store.shouldDebtCall() && store.state.debt.callDay !== store.state.day) {
+      store.state.debt.callDay = store.state.day
+      store.save()
+      SM.G.go('debtcall', { from: 'settle' })
+      return
+    }
+    // 老刘的「勾引」：第一晚收摊必弹；若玩家拒绝过（declined），之后每次收摊都再弹一次，直到接受
+    const mk = store.state.market
+    if (!store.state.guides.exchange &&
+        ((store.state.nights === 1 && !mk.invited) || mk.declined)) {
+      this.modal = {
+        m: {
+          title: '收摊时，老刘凑了过来',
+          lines: [
+            '「小伙子，肠烤得不错。」',
+            '「但你烤一百根肠，能挣几个钱？」',
+            '「2010 年了——钱生钱才是本事。」',
+            '「我后屋有块行情板，来看看？」'
+          ],
+          confirmLabel: '去看看', confirmColor: '#ffd97a', confirmText: '#3a2c12', cancelLabel: '「老刘，我只卖肠」'
+        },
+        onConfirm: () => {
+          store.state.market.invited = true
+          store.state.market.declined = false
+          store.state.market.accepted = true // 接受邀请：交易所正式解锁
+          store.save()
+          SM.G.go('exchange')
+        },
+        onCancel: () => {
+          // 拒绝：收下邀请但暂时关闭交易所入口，下次收摊老刘再来
+          store.state.market.invited = true
+          store.state.market.declined = true
+          store.save()
+        }
+      }
+    }
   },
   update() {},
   leave() {},
@@ -58,6 +99,11 @@ const scene = {
     if (n.bonus > 0) rows.push(['意外之财', '+' + fmt(n.bonus) + ' 元', ui.PAL.green])
     if (n.goal) rows.push(['今晚目标', n.goal.done ? '达成！奖金 +' + n.goal.bonus + ' 元' : '未达成 · ' + n.goal.text,
       n.goal.done ? ui.PAL.green : '#ff7a6a'])
+    // 暗盘持仓浮动盈亏
+    if (store.totalShares() > 0) {
+      const pl = store.floatingPL()
+      rows.push(['炒货浮动盈亏', (pl >= 0 ? '+' : '') + fmt(pl) + ' 元', pl >= 0 ? '#ff5a4e' : '#3ecf7a'])
+    }
     const cardH = 76 + 34 * rows.length + 66
     ui.fillRR(ctx, pad, y, w - pad * 2, cardH, 16, 'rgba(20,16,28,0.88)')
     ui.strokeRR(ctx, pad, y, w - pad * 2, cardH, 16, 'rgba(255,201,60,0.35)', 1)
@@ -169,7 +215,14 @@ const scene = {
     L.btns.next = ui.button(ctx, pad, y, bw, 54, '接着摆下一晚', {
       bg: '#e0452f', size: 18, radius: 14
     })
-    y += 54 + 16
+    y += 54 + 12
+    // 暗盘交易所（第 2 天清晨解锁；拒绝过老刘则暂时隐藏）
+    if (store.marketUnlocked() && !store.state.market.declined) {
+      L.btns.exchange = ui.button(ctx, pad, y, bw, 46, '清晨 · 前往暗盘交易所', {
+        bg: 'rgba(10,22,15,0.85)', border: 'rgba(255,201,60,0.55)', color: '#ffd97a', size: 15
+      })
+      y += 46 + 12
+    }
     const hw = (bw - 14) / 2
     L.btns.shop = ui.button(ctx, pad, y, hw, 46, '摊位升级', {
       bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,201,60,0.4)', color: ui.PAL.gold, size: 15
@@ -185,6 +238,12 @@ const scene = {
 
     ctx.restore()
     this.sc.setMax(y, h)
+
+    // 勾引弹窗（最上层）
+    if (this.modal) {
+      this.modal.L = ui.modalLayout(w, h, this.modal.m)
+      ui.drawModal(ctx, w, h, this.modal.m, this.modal.L)
+    }
   },
 
   down(x, y) {
@@ -195,6 +254,17 @@ const scene = {
     this.sc.move(y)
   },
   up(x, y) {
+    // 勾引弹窗（阻塞，最优先）
+    if (this.modal) {
+      const r = ui.modalTouch(this.modal.m, this.modal.L, x, y)
+      if (r === null) return
+      const m = this.modal
+      this.modal = null
+      if (typeof r === 'number' && m.onButton) m.onButton(r)
+      else if (r === 'confirm' && m.onConfirm) m.onConfirm()
+      else if (r === 'cancel' && m.onCancel) m.onCancel()
+      return
+    }
     const scrolled = this.sc.moved
     this.sc.up()
     if (scrolled) return
@@ -206,10 +276,12 @@ const scene = {
     const cy = y - this.sc.off
     const L = this.L
     if (ui.hit(L.btns.next, x, cy)) {
-      // 每轮经营后有概率触发重生人生事件（选择剧情）
-      if (store.state.nights >= 1 && Math.random() < 0.55) SM.G.go('event', { next: 'game' })
+      // 第 2 天起清晨有暗盘交易所（拒绝过老刘则本晚不进）；每轮经营后有概率触发重生人生事件（选择剧情）
+      if (store.marketUnlocked() && !store.state.market.declined) SM.G.go('exchange')
+      else if (store.state.nights >= 1 && Math.random() < 0.55) SM.G.go('event', { next: 'game' })
       else SM.G.go('game')
     }
+    else if (L.btns.exchange && ui.hit(L.btns.exchange, x, cy)) SM.G.go('exchange')
     else if (ui.hit(L.btns.shop, x, cy)) SM.G.go('shop')
     else if (ui.hit(L.btns.collection, x, cy)) SM.G.go('collection')
     else if (ui.hit(L.btns.menu, x, cy)) SM.G.go('menu')

@@ -7,9 +7,12 @@ const SceneManager = require('./js/scene.js')
 require('./js/scenes/menu.js')
 require('./js/scenes/game.js')
 require('./js/scenes/settle.js')
+require('./js/scenes/exchange.js')
+require('./js/scenes/prologue.js')
 require('./js/scenes/shop.js')
 require('./js/scenes/collection.js')
 require('./js/scenes/event.js')
+require('./js/scenes/debtcall.js')
 
 const store = require('./js/store.js')
 const audio = require('./js/audio.js')
@@ -148,6 +151,6 @@ function roundRect(c, x, y, w, h, r) {
   c.closePath()
 }
 
-// 启动进主菜单
-SceneManager.switch('menu')
+// 启动：首次打开播序章三屏（爆仓之夜 → 天台 → 重生2010），之后直达主菜单
+SceneManager.switch(store.state.prologueSeen ? 'menu' : 'prologue')
 loop()

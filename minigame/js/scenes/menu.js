@@ -5,23 +5,53 @@ const SM = require('../scene.js')
 const store = require('../store.js')
 const ui = require('../ui.js')
 const bg = require('../bg.js')
+const audio = require('../audio.js')
+
+// 胖按钮 v2：立体底边 + 描边清晰 + 白字无阴影（看得清为先）
+function fatBtn(ctx, x, y, w, h, fill, dark, label, size, opts) {
+  const r = Math.min(16, Math.round(h * 0.36))
+  ui.fillRR(ctx, x, y + 3, w, h, r, dark)
+  ui.fillRR(ctx, x, y, w, h, r, fill)
+  ui.strokeRR(ctx, x, y, w, h, r, (opts && opts.border) || 'rgba(0,0,0,0.22)', 2)
+  ui.text(ctx, label, x + w / 2, y + h / 2 + 1, {
+    size: size, weight: 'bold', color: (opts && opts.color) || '#fff', align: 'center', baseline: 'middle'
+  })
+  return { x: x, y: y, w: w, h: h }
+}
+
+// 羊了个羊风标题：白字 + 深棕粗描边
+function fatTitle(ctx, text, x, y, size) {
+  ctx.font = 'bold ' + size + 'px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#4a2b17'
+  ctx.lineWidth = Math.max(5, size * 0.16)
+  ctx.strokeText(text, x, y)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillText(text, x, y)
+}
 
 const scene = {
   sc: new ui.Scroller(),
-  showProgress: false,
-  showStory: false,
   L: null,      // 布局矩形（每帧更新）
   press: null,  // 按下记录
   modal: null,  // {m, L, onConfirm}
 
   enter() {
+    audio.setBgmScene('cute') // 回首页切回可爱日常 BGM
     store.checkUnlocks()
     store.checkStories()
     store.save()
-    this.showProgress = false
-    this.showStory = false
     this.sc.off = 0
     this.modal = null
+    // 阶段还款到期（或已逾期）：进首页先接催款电话
+    if (store.shouldDebtCall() && store.state.debt.callDay !== store.state.day) {
+      store.state.debt.callDay = store.state.day
+      store.save()
+      SM.G.go('debtcall', { from: 'menu' })
+      return
+    }
     // 游戏目的指引：教学完成后首次回首页时触发（老玩家也补一次）
     this.guide = (store.state.tutorialDone && !store.state.guides.menu) ? { idx: 0 } : null
   },
@@ -31,7 +61,7 @@ const scene = {
     const self = this
     return [
       {
-        text: '这就是你的主线目标：前世的 20 万网贷！赚到的钱在这张卡里还债——每还清一期算过一关，解锁一段剧情。还清 20 万 = 真结局「无债一身轻」！',
+        text: '这就是你的主线目标：前世的 1 万网贷！赚到的钱在这张卡里还债——每还清一期算过一关，解锁一段剧情。还清 1 万 = 真结局「无债一身轻」！',
         rect() { return self.L && self.L.debtCard }
       },
       {
@@ -72,234 +102,147 @@ const scene = {
     ctx.translate(0, scrollOff)
 
     let y = 150
-    // 标题字号自适应：保证「在地摊卖淀粉肠」7个字完整显示
+    // 标题字号自适应：保证「在地摊卖淀粉肠」7个字完整显示（白字粗描边）
     const tSize = Math.min(Math.round(w * 0.15), Math.floor((w - pad * 2) / 7))
-    ui.text(ctx, '重生之我', w / 2, y, {
-      size: tSize, weight: 'bold', color: '#ffd97a',
-      align: 'center', shadow: '#000000', shadowDy: 3
-    })
+    fatTitle(ctx, '重生之我', w / 2, y, tSize)
     y += Math.round(tSize * 1.18)
-    ui.text(ctx, '在地摊卖淀粉肠', w / 2, y, {
-      size: tSize, weight: 'bold', color: '#ffd97a',
-      align: 'center', shadow: '#000000', shadowDy: 3
-    })
+    fatTitle(ctx, '在地摊卖淀粉肠', w / 2, y, tSize)
 
-    // 喷绘招牌
-    y += 20
-    const sw = w - pad * 2
-    const sh = 96
-    const sx = pad
-    L.sign = { x: sx, y, w: sw, h: sh }
-    ctx.save()
-    ctx.translate(sx + sw / 2, y + sh / 2)
-    ctx.rotate(-0.02)
-    const sg = ctx.createLinearGradient(0, -sh / 2, 0, sh / 2)
-    sg.addColorStop(0, '#ffd21f')
-    sg.addColorStop(1, '#f7b800')
-    ui.fillRR(ctx, -sw / 2, -sh / 2, sw, sh, 12, sg)
-    ui.strokeRR(ctx, -sw / 2, -sh / 2, sw, sh, 12, '#8a5a00', 3)
-    ui.text(ctx, '黄金脆皮烤肠', 0, -24, {
-      size: Math.round(w * 0.115), weight: 'bold', color: ui.PAL.red,
-      align: 'center', baseline: 'middle', shadow: '#ffffff', shadowDx: 1.5, shadowDy: 1.5
+    // 醒目天数徽章：第 X 天（一眼看到当前进度）
+    y += 16
+    const dayW = Math.min(240, w - pad * 2)
+    const dayH = 56
+    const dayX = (w - dayW) / 2
+    ui.fillRR(ctx, dayX, y, dayW, dayH, 28, 'rgba(224,86,58,0.95)')
+    ui.strokeRR(ctx, dayX, y, dayW, dayH, 28, '#fff3dc', 3)
+    ui.text(ctx, '第 ' + store.state.day + ' 天', w / 2, y + dayH / 2 + 1, {
+      size: 26, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
     })
-    ui.text(ctx, store.sausagePrice() + '元一根', 0, 12, {
-      size: Math.round(w * 0.075), weight: 'bold', color: ui.PAL.red,
-      align: 'center', baseline: 'middle'
+    y += dayH + 10
+    // 余额一行（半透明深底保证可读，不抢戏）
+    ui.fillRR(ctx, pad, y, w - pad * 2, 32, 16, 'rgba(15,10,18,0.6)')
+    ui.text(ctx, '余额 ¥' + store.state.money.toFixed(2) + ' · 累计卖出 ' + store.state.totalServed + ' 根', w / 2, y + 17, {
+      size: 14, weight: 'bold', color: '#fff8e8', align: 'center', baseline: 'middle'
     })
-    ui.text(ctx, '沙拉味 · 番茄味 · 五香味 · 秘制香辣 · 招牌香辣', 0, 40, {
-      size: 10, color: '#6b4a00', align: 'center', baseline: 'middle'
-    })
-    ctx.restore()
-    y += sh + 14
-
-    // 数据三格：标签在上、数值在下（单行整串不重叠），深底防背景干扰，余额格更宽
-    const gap = 10
-    const base = w - pad * 2 - gap * 2
-    const ws = [Math.round(base * 0.28), Math.round(base * 0.40), 0]
-    ws[2] = base - ws[0] - ws[1]
-    const stats = [
-      ['营业天数', store.state.day + ' 天', ui.PAL.gold, 16],
-      ['余额', '¥' + store.state.money.toFixed(2), ui.PAL.green, 18],
-      ['累计卖出', store.state.totalServed + ' 根', ui.PAL.gold, 16]
-    ]
-    L.stats = []
-    let statX = pad
-    stats.forEach((s, i) => {
-      const cwi = ws[i]
-      L.stats.push({ x: statX, y, w: cwi, h: 54 })
-      ui.fillRR(ctx, statX, y, cwi, 54, 12, 'rgba(6,4,10,0.78)')
-      ui.strokeRR(ctx, statX, y, cwi, 54, 12, 'rgba(255,201,60,0.30)', 1)
-      ui.text(ctx, s[0], statX + cwi / 2, y + 15, {
-        size: 10, color: '#b9adc7', align: 'center', baseline: 'middle'
-      })
-      ui.text(ctx, s[1], statX + cwi / 2, y + 38, {
-        size: s[3], weight: 'bold', color: s[2],
-        align: 'center', baseline: 'middle', shadow: '#000000', shadowDy: 2
-      })
-      statX += cwi + gap
-    })
-    y += 54 + 12
+    y += 32 + 14
 
     // ---------- 前世债务（主线目标卡，紧凑版） ----------
     const debt = store.state.debt
-    const debtLeft = store.DEBT_TOTAL - debt.paid
+    const st = store.debtStatus()
     const tierNow = store.DEBT_TIERS[debt.tier]
-    const debtH = 102
+    const debtH = 120
     L.debtCard = { x: pad, y, w: w - pad * 2, h: debtH }
-    ui.fillRR(ctx, pad, y, w - pad * 2, debtH, 12, 'rgba(20,16,28,0.85)')
-    ui.strokeRR(ctx, pad, y, w - pad * 2, debtH, 12,
-      debtLeft > 0 ? 'rgba(255,122,106,0.5)' : 'rgba(127,224,160,0.55)', 1)
-    ui.text(ctx, '前世债务 · 20 万', pad + 14, y + 20, { size: 14, weight: 'bold', color: '#ff9a8a' })
-    ui.text(ctx, debtLeft > 0 ? '还款进度 第 ' + (debt.tier + 1) + ' / ' + store.DEBT_TIERS.length + ' 期' : '已还清 · 真结局达成',
-      w - pad - 14, y + 20, { size: 10, color: ui.PAL.gray, align: 'right', baseline: 'middle' })
-    // 进度条
-    ui.bar(ctx, pad + 14, y + 32, w - pad * 2 - 28, 10,
-      debt.paid / store.DEBT_TOTAL, 'rgba(255,140,80,0.9)', 'rgba(255,255,255,0.08)')
-    ui.text(ctx, '已还 ¥' + Math.round(debt.paid) + ' / ¥' + store.DEBT_TOTAL, pad + 14, y + 54, {
-      size: 10, color: ui.PAL.sub, baseline: 'middle'
+    ui.fillRR(ctx, pad, y, w - pad * 2, debtH, 16, '#fff2f0')
+    ui.strokeRR(ctx, pad, y, w - pad * 2, debtH, 16,
+      st.total > 0 ? '#f0a8a0' : '#a8d8b8', 2.5)
+    ui.text(ctx, '前世债务 · 1 万', pad + 14, y + 20, { size: 14, weight: 'bold', color: '#e05656' })
+    ui.text(ctx, st.total > 0 ? '第 ' + store.state.day + ' / 30 天' : '已还清 · 真结局达成',
+      w - pad - 14, y + 20, { size: 12, weight: 'bold', color: '#c8863a', align: 'right', baseline: 'middle' })
+    // 6 张白纸：每还一期烧掉一张（灰烬）；当前期带火苗
+    for (let i = 0; i < store.DEBT_TIERS.length; i++) {
+      const px = pad + 16 + i * 24
+      const py = y + 32
+      const burned = i < debt.tier
+      if (burned) {
+        ctx.fillStyle = 'rgba(120,110,100,0.5)'
+        ctx.beginPath()
+        ctx.moveTo(px, py + 16)
+        ctx.lineTo(px + 2, py + 4); ctx.lineTo(px + 8, py + 10)
+        ctx.lineTo(px + 14, py + 2); ctx.lineTo(px + 16, py + 16)
+        ctx.closePath(); ctx.fill()
+      } else {
+        ctx.fillStyle = i === debt.tier ? '#ffffff' : 'rgba(255,255,255,0.92)'
+        ctx.fillRect(px + 1, py, 14, 17)
+        ctx.strokeStyle = '#c9a86a'
+        ctx.lineWidth = 1
+        ctx.strokeRect(px + 1, py, 14, 17)
+        ctx.fillStyle = 'rgba(140,105,60,0.5)'
+        for (let l = 0; l < 3; l++) ctx.fillRect(px + 3, py + 4 + l * 4, 10, 1)
+        if (i === debt.tier && st.total > 0) {
+          ctx.fillStyle = Math.sin(SM.G.time * 7) > 0 ? '#ff8a4a' : '#ffb04a'
+          ctx.beginPath()
+          ctx.moveTo(px + 1, py)
+          ctx.lineTo(px + 6, py - 7); ctx.lineTo(px + 10, py)
+          ctx.closePath(); ctx.fill()
+        }
+      }
+    }
+    // 还款倒计时（右上）
+    if (st.total > 0 && st.nextDue) {
+      const urgent = st.daysLeft <= 1
+      ui.text(ctx, urgent ? '还款日就差 ' + st.daysLeft + ' 天！' : '距还款 ¥' + st.dueAmt + ' · ' + st.daysLeft + ' 天',
+        w - pad - 14, y + 40, {
+          size: 11, weight: 'bold', color: urgent ? '#d0302a' : '#d06050', align: 'right', baseline: 'middle'
+        })
+    }
+    // 进度条（本金）
+    ui.bar(ctx, pad + 14, y + 56, w - pad * 2 - 28, 8,
+      debt.paid / store.DEBT_TOTAL, '#ff8a5a', 'rgba(120,90,70,0.15)')
+    ui.text(ctx, '欠款总额 ¥' + st.total + (debt.accrued > 0 ? '（含利息 ¥' + Math.round(debt.accrued) + '）' : ''), pad + 14, y + 74, {
+      size: 10, color: '#8a7358', baseline: 'middle'
     })
-    if (debtLeft > 0) {
-      ui.text(ctx, '还差 ¥' + Math.round(debtLeft), w - pad - 14, y + 54, {
-        size: 10, color: '#ff9a8a', align: 'right', baseline: 'middle'
+    if (st.total > 0 && tierNow) {
+      ui.text(ctx, '利息 0.5%/天 · 早还早解脱', w - pad - 14, y + 74, {
+        size: 10, color: 'rgba(208,96,80,0.85)', align: 'right', baseline: 'middle'
       })
     }
-    if (debtLeft > 0 && tierNow) {
-      const canPay = store.state.money >= tierNow.amount
-      L.btns.pay = ui.button(ctx, pad + 14, y + 64, w - pad * 2 - 28, 30,
-        '还第 ' + (debt.tier + 1) + ' 期 ¥' + tierNow.amount + ' · 过一关看一段剧情', {
-          bg: canPay ? '#e0452f' : 'rgba(74,64,85,0.9)',
-          border: 'rgba(255,201,60,0.35)', color: canPay ? '#fff' : ui.PAL.gray,
-          size: 12, radius: 10
-        })
+    if (st.total > 0 && tierNow) {
+      const canPay = store.state.money >= st.dueAmt
+      L.btns.pay = fatBtn(ctx, pad + 14, y + 84, w - pad * 2 - 28, 28,
+        canPay ? '#ff8a3d' : '#c9bcb2', canPay ? '#d96f22' : '#b0a49a',
+        '立即还款 ¥' + st.dueAmt + ' · 过一关看一段剧情', 12)
     } else {
-      ui.text(ctx, '无债一身轻 · 这一世，你站住了', w / 2, y + 80, {
+      ui.text(ctx, '无债一身轻 · 这一世，你站住了', w / 2, y + 98, {
         size: 12, weight: 'bold', color: ui.PAL.green, align: 'center', baseline: 'middle'
       })
     }
     y += debtH + 14
 
-    // 菜单按钮
+    // 菜单按钮（羊了个羊风：多彩胖按钮 + 白描边）
     const bw = w - pad * 2
-    L.btns.start = ui.button(ctx, pad, y, bw, 50, '开始营业', {
-      bg: '#e0452f', size: 18, radius: 14
-    })
-    y += 50 + 12
     const hw = (bw - 14) / 2
-    L.btns.shop = ui.button(ctx, pad, y, hw, 44, '摊位升级', {
-      bg: 'rgba(0,0,0,0.55)', border: 'rgba(255,201,60,0.55)', color: '#ffe9a8', size: 14
-    })
-    L.btns.collection = ui.button(ctx, pad + hw + 14, y, hw, 44, '摊主图鉴', {
-      bg: 'rgba(0,0,0,0.55)', border: 'rgba(255,201,60,0.55)', color: '#ffe9a8', size: 14
-    })
+    // 拒绝过老刘（declined）：交易所入口暂时关闭，下次收摊会再被勾引
+    if (store.marketUnlocked() && !store.state.market.declined) {
+      L.btns.start = fatBtn(ctx, pad, y, hw, 50, '#ff8a3d', '#d96f22', '开始营业', 17)
+      L.btns.exchange = fatBtn(ctx, pad + hw + 14, y, hw, 50, '#8c6cff', '#6f52d6', '暗盘交易所', 15)
+    } else {
+      L.btns.start = fatBtn(ctx, pad, y, bw, 50, '#ff8a3d', '#d96f22', '开始营业', 18)
+    }
+    y += 50 + 12
+    L.btns.shop = fatBtn(ctx, pad, y, hw, 44, '#40c4b5', '#2ea395', '摊位升级', 15)
+    L.btns.collection = fatBtn(ctx, pad + hw + 14, y, hw, 44, '#5fa8ee', '#4a8ed0', '摊主图鉴', 15)
     y += 44 + 12
-    L.btns.progress = ui.button(ctx, pad, y, bw, 42, this.showProgress ? '收起夜市进度' : '夜市进度', {
-      bg: 'rgba(0,0,0,0.5)', border: 'rgba(255,255,255,0.3)', color: '#e4dae8', size: 13
-    })
-    y += 42 + 10
+    // 下一天（不出摊直接跳到新的一天，始终可用；日切后回首页，还款到期会由催款电话接管）
+    L.btns.nextday = fatBtn(ctx, pad, y, bw, 34, '#c9c2d8', '#aca4bd', '不出摊 · 直接下一天', 13, { color: '#4a4458' })
+    y += 34 + 10
 
     ctx.restore()
 
     // 设置滚动范围（y 即内容总高）
     this.sc.setMax(y, h)
 
+    // ---------- 还款警报横幅（固定层，醒目大提示：≤3 天或已逾期） ----------
+    const dst = store.debtStatus()
+    if (dst.total > 0 && store.marketUnlocked() && (dst.overdue > 0 || (dst.daysLeft != null && dst.daysLeft <= 3))) {
+      const urgent2 = dst.overdue > 0 || dst.daysLeft === 0
+      const pulse = Math.sin(SM.G.time * 5) > 0
+      const bh = 36
+      const bx = pad
+      const byB = 50
+      ui.fillRR(ctx, bx, byB, bw, bh, 18, urgent2 ? (pulse ? '#e0392e' : '#c83228') : '#ff8a3d')
+      ui.strokeRR(ctx, bx, byB, bw, bh, 18, '#ffffff', 2.5)
+      const warn = dst.overdue > 0
+        ? '已逾期 ×' + dst.overdue + '！期款已涨到 ¥' + dst.dueAmt
+        : (dst.daysLeft === 0 ? '今晨就是还款日！快去暗盘还 ¥' + dst.dueAmt : '还款倒计时 ' + dst.daysLeft + ' 天 · 需还 ¥' + dst.dueAmt)
+      ui.text(ctx, warn, w / 2, byB + bh / 2 + 1, {
+        size: 13, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
+      })
+    }
+
     // 重置存档：固定在左上角，任何滚动状态下都在原位
     L.btns.reset = ui.button(ctx, pad, 12, 92, 30, '重置存档', {
       bg: 'rgba(0,0,0,0.45)', color: '#a89bad', size: 12, weight: 'normal', radius: 15
     })
-
-    // 前世今生：固定浮层（背景故事）
-    if (this.showStory) {
-      const storyLines = [
-        '前一世，你信了「风口上猪都能飞」。',
-        '创业、融资、对赌——最后负债 20 万，',
-        '催收电话打到爸妈手机上。',
-        '',
-        '2010 年，你睁开眼，回到了人生最低谷的那天：',
-        '兜里 100 块，身后一辆舅公传下来的破三轮。',
-        '',
-        '这一世不追风口、不讲融资——',
-        '一口铁板、一批淀粉肠，一根一根把钱挣干净。',
-        '',
-        '你会遇到挑剔的打工人、赊账的醉汉、',
-        '拍视频的网红、辣王，甚至……前世的自己。',
-        '',
-        '夜市不骗肯站住的人。'
-      ]
-      const panelX = pad
-      const panelY = 56
-      const panelW = w - pad * 2
-      const panelH = storyLines.length * 24 + 74
-      L.storyPanel = { x: panelX, y: panelY, w: panelW, h: panelH }
-      ctx.save()
-      ctx.fillStyle = 'rgba(0,0,0,0.55)'
-      ctx.fillRect(0, 0, w, h)
-      ui.fillRR(ctx, panelX, panelY, panelW, panelH, 14, 'rgba(18,12,26,0.97)')
-      ui.strokeRR(ctx, panelX, panelY, panelW, panelH, 14, 'rgba(255,201,60,0.5)', 1.5)
-      ui.text(ctx, '前 世 今 生', w / 2, panelY + 26, {
-        size: 16, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
-      })
-      storyLines.forEach((ln, i) => {
-        if (!ln) return
-        ui.text(ctx, ln, panelX + 18, panelY + 56 + i * 24, {
-          size: 13, color: i === storyLines.length - 1 ? '#ffd97a' : '#efe6f5'
-        })
-      })
-      ui.text(ctx, '点击任意处关闭', w / 2, panelY + panelH - 16, {
-        size: 12, color: ui.PAL.dim, align: 'center', baseline: 'middle'
-      })
-      ctx.restore()
-    }
-
-    // 夜市进度：固定浮层（点开也不挪动下面任何按钮）
-    if (this.showProgress) {
-      const panelX = pad
-      const panelY = 86
-      const panelW = w - pad * 2
-      const rowH = 52
-      const achs = store.ACHIEVEMENTS.map(a => ({ ...a, done: a.check(store.state) }))
-      const panelH = achs.length * rowH + 58
-      L.achPanel = { x: panelX, y: panelY, w: panelW, h: panelH }
-      ctx.save()
-      ctx.fillStyle = 'rgba(0,0,0,0.45)'
-      ctx.fillRect(0, 0, w, h)
-      ui.fillRR(ctx, panelX, panelY, panelW, panelH, 14, 'rgba(18,12,26,0.97)')
-      ui.strokeRR(ctx, panelX, panelY, panelW, panelH, 14, 'rgba(255,201,60,0.5)', 1.5)
-      ui.text(ctx, '夜市进度', w / 2, panelY + 26, {
-        size: 16, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
-      })
-      achs.forEach((a, i) => {
-        const ry = panelY + 46 + i * rowH
-        ctx.fillStyle = a.done ? ui.PAL.green : '#4a4055'
-        ctx.beginPath()
-        ctx.arc(panelX + 26, ry + 22, 6, 0, Math.PI * 2)
-        ctx.fill()
-        if (a.done) {
-          ctx.save()
-          ctx.shadowColor = ui.PAL.green
-          ctx.shadowBlur = 8
-          ctx.fill()
-          ctx.restore()
-        }
-        ui.text(ctx, a.name, panelX + 46, ry + 16, { size: 14, weight: 'bold', color: a.done ? '#efe6f5' : '#8a7f95' })
-        ui.text(ctx, a.desc, panelX + 46, ry + 35, { size: 11, color: ui.PAL.dim })
-        ui.text(ctx, a.done ? '已达成' : '未达成', panelX + panelW - 18, ry + 25, {
-          size: 12, color: a.done ? ui.PAL.green : '#6f6578', align: 'right', baseline: 'middle'
-        })
-        if (i < achs.length - 1) {
-          ctx.strokeStyle = 'rgba(255,255,255,0.08)'
-          ctx.setLineDash([4, 4])
-          ctx.beginPath()
-          ctx.moveTo(panelX + 16, ry + rowH)
-          ctx.lineTo(panelX + panelW - 16, ry + rowH)
-          ctx.stroke()
-          ctx.setLineDash([])
-        }
-      })
-      ui.text(ctx, '点击面板任意处关闭', w / 2, panelY + panelH - 16, {
-        size: 11, color: ui.PAL.dim, align: 'center', baseline: 'middle'
-      })
-      ctx.restore()
-    }
 
     // 模态
     if (this.modal) {
@@ -311,7 +254,7 @@ const scene = {
     if (this.guide) {
       const steps = this.guideSteps()
       const st = steps[this.guide.idx]
-      const r = st.rect()
+      const r = st.rect ? st.rect() : null
       const rect = r ? { x: r.x, y: r.y + this.sc.off, w: r.w, h: r.h } : null
       this.L.guideSkip = ui.drawGuide(ctx, w, h, {
         text: st.text, rect, idx: this.guide.idx, total: steps.length, time: G.time
@@ -407,30 +350,30 @@ const scene = {
       return
     }
 
-    // 进度浮层优先：点面板任意处关闭
-    if (this.showProgress && L.achPanel && ui.hit(L.achPanel, x, y)) {
-      this.showProgress = false
-      return
-    }
-
-    // 故事浮层：点任意处关闭
-    if (this.showStory) {
-      this.showStory = false
-      return
-    }
-
     if (ui.hit(L.btns.start, x, cy)) {
       G.go('game')
+    } else if (L.btns.exchange && ui.hit(L.btns.exchange, x, cy)) {
+      G.go('exchange')
+    } else if (L.btns.nextday && ui.hit(L.btns.nextday, x, cy)) {
+      // 不出摊直接下一天：日切后回首页（该干嘛干嘛；还款到期由催款电话接管）
+      const res = store.skipStallDay()
+      store.checkUnlocks()
+      store.checkStories()
+      store.save()
+      if (res.reset) {
+        // 死线/逾期×2：催收的终极电话，还不上就破产重生
+        G.go('debtcall', { from: 'menu', forced: res.reason })
+      } else {
+        if (res.repaid) G.showText('清晨已还清 ' + res.repaid.title + ' · 奖励 +' + res.repaid.reward + ' 元')
+        if (res.overdue) G.showText('还款日没凑够钱！期款涨到 ¥' + store.debtStatus().dueAmt + '，宽限 3 天')
+        G.go('menu')
+      }
     } else if (L.btns.pay && ui.hit(L.btns.pay, x, cy)) {
       this.onPayDebt()
     } else if (ui.hit(L.btns.shop, x, cy)) {
       G.go('shop')
     } else if (ui.hit(L.btns.collection, x, cy)) {
       G.go('collection')
-    } else if (ui.hit(L.btns.progress, x, cy)) {
-      this.showProgress = !this.showProgress
-    } else if (L.btns.story && ui.hit(L.btns.story, x, cy)) {
-      this.showStory = true
     } else if (ui.hit(L.btns.reset, x, y)) { // 左上角固定按钮，屏幕坐标
       this.modal = {
         m: {
