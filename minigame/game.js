@@ -13,6 +13,8 @@ require('./js/scenes/shop.js')
 require('./js/scenes/collection.js')
 require('./js/scenes/event.js')
 require('./js/scenes/debtcall.js')
+require('./js/scenes/merge.js')
+require('./js/scenes/skinShop.js')
 
 const store = require('./js/store.js')
 const audio = require('./js/audio.js')
@@ -151,6 +153,6 @@ function roundRect(c, x, y, w, h, r) {
   c.closePath()
 }
 
-// 启动：首次打开播序章三屏（爆仓之夜 → 天台 → 重生2010），之后直达主菜单
-SceneManager.switch(store.state.prologueSeen ? 'menu' : 'prologue')
+// 启动：直接进入合成玩法（新合成版为首屏；不再经过旧序章/旧菜单/旧烤肠场景）
+SceneManager.switch('merge')
 loop()

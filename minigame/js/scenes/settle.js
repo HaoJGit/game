@@ -28,21 +28,29 @@ const scene = {
     const mk = store.state.market
     if (!store.state.guides.exchange &&
         ((store.state.nights === 1 && !mk.invited) || mk.declined)) {
-      this.modal = {
-        m: {
-          title: '收摊时，老刘凑了过来',
-          lines: [
+      const heat = store.state.ledger.heat || 0
+      const liuLines = heat >= 3
+        ? ['「又收摊了？行，你忙你的。」', '「后屋的板子不缺你一个——', '「不过你迟早会回来，跟他们一样。」', '「到时候别怪我没提醒过你。」']
+        : heat >= 2
+          ? ['「还在一根一根烤？」', '「上回那笔快钱，花得爽吧？」', '「我后屋的板子还在——', '「想通了就来，我不催你。」']
+          : [
             '「小伙子，肠烤得不错。」',
             '「但你烤一百根肠，能挣几个钱？」',
             '「2010 年了——钱生钱才是本事。」',
-            '「我后屋有块行情板，来看看？」'
-          ],
+            '「我后屋有块行情板，来看看？」',
+            '（去了，这摊就再难站住——你自己掂量）'
+          ]
+      this.modal = {
+        m: {
+          title: heat >= 3 ? '收摊时，老刘瞥了你一眼' : '收摊时，老刘凑了过来',
+          lines: liuLines,
           confirmLabel: '去看看', confirmColor: '#ffd97a', confirmText: '#3a2c12', cancelLabel: '「老刘，我只卖肠」'
         },
         onConfirm: () => {
           store.state.market.invited = true
           store.state.market.declined = false
           store.state.market.accepted = true // 接受邀请：交易所正式解锁
+          store.markStoryFlag('liuInvited') // 第 1 晚抉择：碎片一/四由此解锁
           store.save()
           SM.G.go('exchange')
         },
@@ -50,6 +58,7 @@ const scene = {
           // 拒绝：收下邀请但暂时关闭交易所入口，下次收摊老刘再来
           store.state.market.invited = true
           store.state.market.declined = true
+          store.markStoryFlag('liuInvited') // 拒绝也是一次站队，同样解锁碎片
           store.save()
         }
       }
@@ -97,7 +106,8 @@ const scene = {
     if (n.bad > 0) rows.push(['差评', n.bad + ' 个', '#ff7a6a'])
     if (n.bets > 0) rows.push(['爆辣赌注', '-' + fmt(n.bets) + ' 元', '#ff7a6a'])
     if (n.bonus > 0) rows.push(['意外之财', '+' + fmt(n.bonus) + ' 元', ui.PAL.green])
-    if (n.goal) rows.push(['今晚目标', n.goal.done ? '达成！奖金 +' + n.goal.bonus + ' 元' : '未达成 · ' + n.goal.text,
+    if (n.goalBonus > 0) rows.push(['目标奖金', '+' + fmt(n.goalBonus) + ' 元', ui.PAL.green])
+    if (n.goal) rows.push(['今晚目标', n.goal.done ? '达成！' : '未达成 · ' + n.goal.text,
       n.goal.done ? ui.PAL.green : '#ff7a6a'])
     // 暗盘持仓浮动盈亏
     if (store.totalShares() > 0) {

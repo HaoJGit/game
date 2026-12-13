@@ -53,20 +53,7 @@ const scene = {
     const topInset = 58
     const L = this.L = { btns: {} }
 
-    // 固定顶栏
-    ctx.fillStyle = '#0a0810' // 纯黑顶栏，不与内容重叠
-    ctx.fillRect(0, 0, w, topInset)
-    ctx.strokeStyle = 'rgba(255,201,60,0.3)'
-    ctx.beginPath()
-    ctx.moveTo(0, topInset)
-    ctx.lineTo(w, topInset)
-    ctx.stroke()
-    L.btns.back = ui.button(ctx, pad, 12, 74, 34, '← 返回', {
-      bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: '#cfc3da', size: 13, radius: 17
-    })
-    ui.text(ctx, '摊位余额 ¥' + fmt(store.state.money), w - pad, 29, {
-      size: 17, weight: 'bold', color: ui.PAL.green, align: 'right', baseline: 'middle'
-    })
+    // （固定顶栏移到内容之后绘制：保证黑色底永远盖住滚动的卡片，见 render 末尾）
 
     // 内容（滚动）
     ctx.save()
@@ -226,6 +213,21 @@ const scene = {
 
     ctx.restore()
     this.sc.setMax(y, h)
+
+    // 固定顶栏（内容之后再画：黑色底永远压住滚动内容）
+    ctx.fillStyle = '#0a0810' // 纯黑顶栏，不与内容重叠
+    ctx.fillRect(0, 0, w, topInset)
+    ctx.strokeStyle = 'rgba(255,201,60,0.3)'
+    ctx.beginPath()
+    ctx.moveTo(0, topInset)
+    ctx.lineTo(w, topInset)
+    ctx.stroke()
+    L.btns.back = ui.button(ctx, pad, 12, 74, 34, '← 返回', {
+      bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: '#cfc3da', size: 13, radius: 17
+    })
+    ui.text(ctx, '摊位余额 ¥' + fmt(store.state.money), w - pad, 29, {
+      size: 17, weight: 'bold', color: ui.PAL.green, align: 'right', baseline: 'middle'
+    })
 
     // 首次进入指引（最上层）
     if (this.guide) {

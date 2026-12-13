@@ -22,7 +22,7 @@ const CALL_LINES = {
   ],
   deadline: [
     '「最后一次通知。」',
-    '「30 天到了。我们按合同办事。」',
+    '「31 天到了。我们按合同办事。」',
     '「别怪我没提醒你，今天是最终期限。」'
   ]
 }
@@ -60,22 +60,37 @@ const scene = {
     if (this.phase === 'ring' && SM.G.time - this.t0 > 2.2) this.pickLines()
   },
 
-  // 铃声结束：按情形挑台词，进入通话
+  // 铃声结束：按情形挑台词，进入通话。心魔高时催收员认得出「快钱的味道」——系统记得你走过捷径
   pickLines() {
     const key = this.forced === 'deadline' ? 'deadline'
       : (store.state.debt.overdue > 0 ? 'overdue' : 'due')
-    const pool = CALL_LINES[key]
+    const pool = CALL_LINES[key].slice()
+    const heat = store.state.ledger.heat || 0
+    if (heat >= 4) pool.push('「你这钱，来路不正。我们查得出来。」')
+    else if (heat >= 2) pool.push('「钱是来得快……下次呢？」')
     this.lines = [pool[Math.floor(Math.random() * pool.length)], FOLLOW_LINES[Math.floor(Math.random() * FOLLOW_LINES.length)]]
     this.phase = 'talk'
   },
 
-  // 立即还款：先砸锅卖铁（强制平仓自救），还不上 → 破产
-  tryPay() {
-    const t = store.payDebtCall()
+  // 立即还款：按来源结算（快钱省息但欠心魔），钱不够先平仓自救
+  // 平仓后本来源仍不够：若别的来源够 → 提示换一个；全都还不够 → 破产重生（绝不卡死）
+  tryPay(source) {
+    const t = store.payDebtCall(source)
     if (t) {
       this.story = t
+      this.paySource = source
       this.phase = 'paid'
       audio.play('cash')
+      return
+    }
+    const otherOk = ['sweat', 'hot', 'mix'].some(s => {
+      if (s === source) return false
+      const o = store.repayOption(s)
+      return o && o.ok
+    })
+    if (otherOk) {
+      const opt = store.repayOption(source)
+      SM.G.showText((opt && opt.reason) || '这个来源还不够，换一个')
     } else {
       this.goBroke()
     }
@@ -176,7 +191,7 @@ const scene = {
 
     // 台词（逐条显示，点按推进）
     const shown = Math.min(this.lineIdx + 1, this.lines.length)
-    let ly = h * 0.34
+    let ly = h * 0.27
     for (let i = 0; i < shown; i++) {
       const lines = ui.wrapLines(ctx, this.lines[i], w - pad * 2 - 36, 15)
       const bh = 34 + lines.length * 22
@@ -196,14 +211,61 @@ const scene = {
       return
     }
 
-    // ---------- 阶段：选择 ----------
+    // ---------- 阶段：选择（三来源，主题决策点） ----------
+    // 竖排全宽大按钮：一眼看清「够还 / 差多少」，还不上也有明确出路
     if (this.phase === 'act') {
       const bw = w - pad * 2
-      L.pay = ui.button(ctx, pad, h - 118, bw, 52, '砸锅卖铁 · 还款 ¥' + st.dueAmt, {
-        bg: store.state.money >= st.dueAmt ? '#e0452f' : '#a03a24', size: 17, radius: 14
+      const oSweat = store.repayOption('sweat')
+      const oHot = store.repayOption('hot')
+      const oMix = store.repayOption('mix')
+      ui.text(ctx, '这笔钱，从哪头来？', w / 2, 380, {
+        size: 14, weight: 'bold', color: ui.PAL.gold, align: 'center', baseline: 'middle'
       })
-      if (!this.forced) {
-        L.stall = ui.button(ctx, pad, h - 56, bw, 44, '求宽限几天（利息会涨）', {
+      const rows = [
+        { key: 'sweat', name: '血汗钱', o: oSweat, ok: '#2f7a4a', tint: '#7fd79a' },
+        { key: 'hot', name: '快钱', o: oHot, ok: '#a8762b', tint: '#ffcf7a' },
+        { key: 'mix', name: '混还', o: oMix, ok: '#6a4a8a', tint: '#c8a6e8' }
+      ]
+      const bh = 46, gap = 6
+      let by = 394
+      rows.forEach(r => {
+        const o = r.o
+        if (!o) return
+        const bgc = o.ok ? r.ok : '#2b2533'
+        const bdc = o.ok ? r.tint : 'rgba(255,255,255,0.14)'
+        ui.fillRR(ctx, pad, by, bw, bh, 12, bgc)
+        ui.strokeRR(ctx, pad, by, bw, bh, 12, bdc, o.ok ? 1.6 : 1)
+        ui.fillRR(ctx, pad + 10, by + 10, 4, bh - 20, 2, r.tint) // 左侧色条标来源
+        ui.text(ctx, r.name + '  ¥' + o.pay, pad + 24, by + bh / 2, {
+          size: 15, weight: 'bold', color: o.ok ? '#ffffff' : '#b8aec4', baseline: 'middle'
+        })
+        let status
+        if (o.ok) status = '✓ 够还'
+        else if (!o.moneyOk) status = '手头差 ¥' + Math.max(0, Math.ceil(o.pay - store.state.money))
+        else status = o.poolName + '不足'
+        ui.text(ctx, status, pad + bw - 14, by + bh / 2, {
+          size: 12, color: o.ok ? '#ffffff' : '#8f839c', align: 'right', baseline: 'middle'
+        })
+        const rect = { x: pad, y: by, w: bw, h: bh }
+        if (r.key === 'sweat') L.paySweat = rect
+        else if (r.key === 'hot') L.payHot = rect
+        else L.payMix = rect
+        by += bh + gap
+      })
+      ui.text(ctx, '快钱省息 ¥' + oHot.skipInterest.toFixed(1) + '，但心魔 +1 · 血汗钱付全额但干净', w / 2, 568, {
+        size: 11, color: '#c9b8d8', align: 'center', baseline: 'middle'
+      })
+      ui.text(ctx, '心魔 = 快钱还债留下的心结，攒多了结局走赌徒线', w / 2, 584, {
+        size: 10, color: '#9c8aa8', align: 'center', baseline: 'middle'
+      })
+      const anyOk = (oSweat && oSweat.ok) || (oHot && oHot.ok) || (oMix && oMix.ok)
+      if (!anyOk) {
+        // 三条路都堵死：给一条明确的出路，绝不把玩家困在催收界面
+        L.broke = ui.button(ctx, pad, 598, bw, 42, '凑不齐了 · 认栽重来', {
+          bg: '#8f3028', size: 14, radius: 12
+        })
+      } else if (!this.forced) {
+        L.stall = ui.button(ctx, pad, 598, bw, 42, '求宽限几天（利息会涨）', {
           bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,201,60,0.4)', color: ui.PAL.gold, size: 14
         })
       }
@@ -215,15 +277,19 @@ const scene = {
     if (this.phase === 'paid' && this.story) {
       const t = this.story
       let py = h * 0.42
-      ui.fillRR(ctx, pad, py, w - pad * 2, 170, 16, 'rgba(16,26,20,0.96)')
-      ui.strokeRR(ctx, pad, py, w - pad * 2, 170, 16, 'rgba(127,224,160,0.5)', 1.5)
+      ui.fillRR(ctx, pad, py, w - pad * 2, 198, 16, 'rgba(16,26,20,0.96)')
+      ui.strokeRR(ctx, pad, py, w - pad * 2, 198, 16, 'rgba(127,224,160,0.5)', 1.5)
       ui.text(ctx, t.title, pad + 20, py + 28, { size: 17, weight: 'bold', color: ui.PAL.gold })
       const wls = ui.wrapLines(ctx, t.text, w - pad * 2 - 40, 13).slice(0, 4)
       wls.forEach((ln, i) => {
         ui.text(ctx, ln, pad + 20, py + 58 + i * 20, { size: 13, color: '#d9e8df' })
       })
       ui.text(ctx, '还款成功 · 奖励 +' + t.reward + ' 元', pad + 20, py + 148, {
-        size: 13, weight: 'bold', color: ui.PAL.green
+        size: 12, weight: 'bold', color: ui.PAL.green
+      })
+      const srcName = t.source === 'hot' ? '快钱' : t.source === 'mix' ? '混着还' : '血汗钱'
+      ui.text(ctx, '用' + srcName + '还的' + (t.heatGain > 0 ? ' · 心魔 +' + t.heatGain : ' · 心魔没涨'), w / 2, py + 184, {
+        size: 12, color: t.heatGain > 0 ? '#ff9a7a' : '#7fd79a', align: 'center', baseline: 'middle'
       })
       L.back = ui.button(ctx, pad, h - 64, w - pad * 2, 48, '呼——先松一口气', {})
       return
@@ -294,8 +360,11 @@ const scene = {
       return
     }
     if (this.phase === 'act') {
-      if (L.pay && ui.hit(L.pay, x, y)) this.tryPay()
+      if (L.paySweat && ui.hit(L.paySweat, x, y)) this.tryPay('sweat')
+      else if (L.payHot && ui.hit(L.payHot, x, y)) this.tryPay('hot')
+      else if (L.payMix && ui.hit(L.payMix, x, y)) this.tryPay('mix')
       else if (L.stall && ui.hit(L.stall, x, y)) this.tryStall()
+      else if (L.broke && ui.hit(L.broke, x, y)) this.goBroke()
       return
     }
     if (this.phase === 'paid' && L.back && ui.hit(L.back, x, y)) {

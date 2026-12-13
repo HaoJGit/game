@@ -45,21 +45,14 @@ function setFont(ctx, size, weight) {
   ctx.font = (weight || 'normal') + ' ' + size + 'px ' + FONT
 }
 
-// 单行文字
+// 单行文字（阴影已按需求全部移除：真机上太黑影响可读性）
 function text(ctx, str, x, y, opt) {
   opt = opt || {}
   setFont(ctx, opt.size || 14, opt.weight)
   ctx.fillStyle = opt.color || PAL.text
   ctx.textAlign = opt.align || 'left'
   ctx.textBaseline = opt.baseline || 'alphabetic'
-  if (opt.shadow) {
-    ctx.save()
-    ctx.fillStyle = opt.shadow
-    ctx.fillText(str, x + (opt.shadowDx || 2), y + (opt.shadowDy || 2), opt.maxWidth)
-    ctx.fillStyle = opt.color || PAL.text
-  }
   ctx.fillText(str, x, y, opt.maxWidth)
-  if (opt.shadow) ctx.restore()
 }
 
 // 中文按字符换行
@@ -181,6 +174,19 @@ Scroller.prototype.up = function () {
 function modalLayout(W, H, m) {
   const bw = Math.min(W * 0.86, 360)
   const lineCount = (m.lines || []).length
+  const lineH = m.lineSize ? Math.max(18, m.lineSize + 10) : 24
+  // 竖排按钮：每个按钮占满弹窗宽度，长文案不溢出（城管三选一用）
+  if (m.vertical && m.buttons && m.buttons.length) {
+    const n = m.buttons.length
+    const btnH = 42, gap = 8
+    const bh = 88 + lineCount * lineH + 24 + n * (btnH + gap)
+    const box = { x: (W - bw) / 2, y: (H - bh) / 2, w: bw, h: bh }
+    const btns = []
+    for (let i = 0; i < n; i++) {
+      btns.push({ x: box.x + 20, y: box.y + 76 + lineCount * lineH + 8 + i * (btnH + gap), w: bw - 40, h: btnH })
+    }
+    return { box, btns, cancel: null, confirm: null }
+  }
   const bh = 92 + lineCount * 24 + 56
   const box = { x: (W - bw) / 2, y: (H - bh) / 2, w: bw, h: bh }
   const by = box.y + bh - 66
@@ -200,39 +206,67 @@ function modalLayout(W, H, m) {
   return { box, cancel, confirm }
 }
 
+// 弹窗专用暖色「胖按钮」：深底边 + 圆角主体 + 描边 + 加粗文字。
+// 独立于通用 button()，避免影响非弹窗调用方；矩形/命中仍由 L 决定，绘制不改布局。
+function modalFatBtn(ctx, x, y, w, h, label, opt) {
+  opt = opt || {}
+  const r = Math.min(16, Math.round(h * 0.36))
+  fillRR(ctx, x, y + 4, w, h, r, opt.edge || '#c9601f')
+  fillRR(ctx, x, y, w, h, r, opt.bg || '#ff9a4d')
+  strokeRR(ctx, x, y, w, h, r, opt.border || '#c9601f', 2)
+  text(ctx, label, x + w / 2, y + h / 2 + 1, {
+    size: opt.size || 15, weight: 'bold', color: opt.color || '#fff',
+    align: 'center', baseline: 'middle'
+  })
+}
+
 function drawModal(ctx, W, H, m, L) {
   ctx.save()
-  ctx.fillStyle = 'rgba(0,0,0,0.62)'
+  // 暖棕半透明遮罩（不再用纯黑压暗）
+  ctx.fillStyle = 'rgba(74,43,23,0.5)'
   ctx.fillRect(0, 0, W, H)
-  fillRR(ctx, L.box.x, L.box.y, L.box.w, L.box.h, 18, '#1c1726')
-  strokeRR(ctx, L.box.x, L.box.y, L.box.w, L.box.h, 18, 'rgba(255,201,60,0.5)', 1.5)
+  // 奶油卡片：不透明底 + 极淡暖色渐变 + 深棕描边，圆角加大到 20
+  const cardGrad = ctx.createLinearGradient(L.box.x, L.box.y, L.box.x, L.box.y + L.box.h)
+  cardGrad.addColorStop(0, '#fffaf0')
+  cardGrad.addColorStop(1, '#ffe9cf')
+  fillRR(ctx, L.box.x, L.box.y, L.box.w, L.box.h, 20, cardGrad)
+  strokeRR(ctx, L.box.x, L.box.y, L.box.w, L.box.h, 20, '#7a3f22', 2)
   text(ctx, m.title, W / 2, L.box.y + 38, {
-    size: 20, weight: 'bold', color: PAL.gold, align: 'center'
+    size: 20, weight: 'bold', color: '#7a3f22', align: 'center'
   })
   let ly = L.box.y + 72
   const lines = m.lines || []
+  const lh = m.lineSize ? Math.max(18, m.lineSize + 10) : 24
   for (let i = 0; i < lines.length; i++) {
-    text(ctx, lines[i], W / 2, ly, { size: 14, color: PAL.sub, align: 'center' })
-    ly += 24
+    text(ctx, lines[i], W / 2, ly, {
+      size: m.lineSize || 14, color: m.lineColors && m.lineColors[i] ? m.lineColors[i] : '#8a5a2b', align: 'center'
+    })
+    ly += lh
   }
   if (m.buttons && L.btns) {
-    const colors = m.buttonColors || []
+    // 调用方 buttonColors 多为暗红/冷色，统一走暖色胖按钮兜底：首个为主操作暖橙，其余浅奶油
     for (let i = 0; i < m.buttons.length; i++) {
-      button(ctx, L.btns[i].x, L.btns[i].y, L.btns[i].w, L.btns[i].h, m.buttons[i], {
-        bg: colors[i] || '#3a3348', color: '#fff', size: m.buttonSize || 13
+      const primary = i === 0
+      modalFatBtn(ctx, L.btns[i].x, L.btns[i].y, L.btns[i].w, L.btns[i].h, m.buttons[i], {
+        bg: primary ? '#ff9a4d' : '#f0dcc0',
+        edge: primary ? '#c9601f' : '#c9a67c',
+        border: primary ? '#c9601f' : '#b98a5e',
+        color: primary ? '#fff' : '#7a3f22',
+        size: m.buttonSize || 13
       })
     }
     if (m.life != null) {
       text(ctx, '倒计时 ' + Math.max(0, m.life).toFixed(1) + 's', W / 2, L.btns[0].y - 10, {
-        size: 12, color: '#ff9a7a', align: 'center'
+        size: 12, color: '#b5672f', align: 'center'
       })
     }
   } else {
-    button(ctx, L.cancel.x, L.cancel.y, L.cancel.w, L.cancel.h, m.cancelLabel || '再想想', {
-      bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: PAL.sub, size: 15
+    modalFatBtn(ctx, L.cancel.x, L.cancel.y, L.cancel.w, L.cancel.h, m.cancelLabel || '再想想', {
+      bg: '#f0dcc0', edge: '#c9a67c', border: '#b98a5e', color: '#7a3f22', size: 15
     })
-    button(ctx, L.confirm.x, L.confirm.y, L.confirm.w, L.confirm.h, m.confirmLabel || '确定', {
-      bg: m.confirmColor || '#e0452f', color: m.confirmText || '#fff', size: 15
+    // confirmColor/confirmText 为调用方旧暗夜配色，暖橙底统一白字加粗，避免刺眼/看不清
+    modalFatBtn(ctx, L.confirm.x, L.confirm.y, L.confirm.w, L.confirm.h, m.confirmLabel || '确定', {
+      bg: '#ff9a4d', edge: '#c9601f', border: '#c9601f', color: '#fff', size: 15
     })
   }
   ctx.restore()
@@ -249,6 +283,13 @@ function modalTouch(m, L, x, y) {
   if (hit(L.confirm, x, y)) return 'confirm'
   if (hit(L.cancel, x, y)) return 'cancel'
   return null
+}
+
+// 点击是否落在弹窗盒子之外：供场景实现「点遮罩关闭」。
+// 刻意独立于 modalTouch——cancel 回调在部分弹窗有副作用（如老刘邀请=拒绝），
+// 限时抉择（城管/砍价）也不该被点掉，所以由各场景自行决定是否调用。
+function modalOutside(L, x, y) {
+  return !L || !hit(L.box, x, y)
 }
 
 // 顾客差异化头像：按 def.look（发型/眼睛/嘴/配饰）绘制，内部自带圆形裁剪
@@ -537,48 +578,55 @@ function drawFace(ctx, def, cx, cy, r, opt) {
 // 返回「跳过指引」按钮矩形（由场景存到 L 里供 up() 命中）
 function drawGuide(ctx, w, h, o) {
   ctx.save()
-  ctx.fillStyle = 'rgba(5,4,10,0.55)'
+  ctx.fillStyle = 'rgba(74,43,23,0.12)'
   ctx.fillRect(0, 0, w, h)
-  // 目标高亮圈
+  // 目标高亮圈：暖红（醒目，贴合夜市氛围），在暖奶油底上高对比
   if (o.rect) {
     const pulse = 3 + Math.sin(o.time * 6) * 2
-    ctx.shadowColor = 'rgba(255,201,60,0.9)'
+    ctx.shadowColor = 'rgba(224,69,47,0.6)'
     ctx.shadowBlur = 16
-    strokeRR(ctx, o.rect.x - pulse, o.rect.y - pulse, o.rect.w + pulse * 2, o.rect.h + pulse * 2, 16, '#ffd97a', 3)
+    strokeRR(ctx, o.rect.x - pulse, o.rect.y - pulse, o.rect.w + pulse * 2, o.rect.h + pulse * 2, 16, '#e0452f', 4)
     ctx.shadowBlur = 0
   }
-  // 气泡
+  // 气泡：奶油卡片 + 深棕描边（不透明，暖色统一）
   const pad = 14
   const bw = w - pad * 2
   const lines = wrapLines(ctx, o.text, bw - 28, 14)
   const bh = 46 + lines.length * 22 + 26
   let by = h * 0.42
   if (o.rect) {
-    by = (o.rect.y + o.rect.h / 2) > h * 0.55 ? h * 0.14 : h * 0.46
-    if (by + bh > h - 40) by = Math.max(8, h - 40 - bh)
+    // 气泡紧贴目标框：优先放目标上方（箭头在两者之间），放不下再放下方
+    const aboveRoom = o.rect.y - 46 - bh
+    if (aboveRoom >= 8) {
+      by = aboveRoom
+    } else {
+      by = Math.min(o.rect.y + o.rect.h + 28, h - 24 - bh)
+      if (by + bh > h - 8) by = 8
+    }
   }
-  fillRR(ctx, pad, by, bw, bh, 14, 'rgba(28,23,38,0.96)')
-  strokeRR(ctx, pad, by, bw, bh, 14, 'rgba(255,201,60,0.75)', 1.5)
+  fillRR(ctx, pad, by, bw, bh, 16, '#fff6e8')
+  strokeRR(ctx, pad, by, bw, bh, 16, '#7a3f22', 2)
   lines.forEach((ln, i) => {
-    text(ctx, ln, pad + 14, by + 20 + i * 22, { size: 14, color: '#efe6f5' })
+    text(ctx, ln, pad + 14, by + 20 + i * 22, { size: 14, color: '#7a3f22' })
   })
   const footY = by + bh - 18
   text(ctx, '指引 ' + (o.idx + 1) + '/' + o.total, pad + 14, footY, {
-    size: 11, color: PAL.dim, baseline: 'middle'
+    size: 11, color: '#a5733f', baseline: 'middle'
   })
   const skipR = { x: pad + bw - 102, y: footY - 12, w: 90, h: 24 }
   button(ctx, skipR.x, skipR.y, skipR.w, skipR.h, '跳过指引', {
-    bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.25)', color: PAL.dim, size: 12, weight: 'normal', radius: 12
+    bg: '#f0dcc0', border: '#b98a5e', color: '#7a3f22', size: 12, weight: 'normal', radius: 12
   })
-  text(ctx, '轻点任意处继续', pad + bw / 2 - 8, footY, {
-    size: 12, weight: 'bold', color: PAL.gold, align: 'center', baseline: 'middle'
+  // footText 可选：实操关等需要「必须动手」的步骤可覆盖默认「轻点任意处继续」
+  text(ctx, o.footText || '轻点任意处继续', pad + bw / 2 - 8, footY, {
+    size: 12, weight: 'bold', color: '#c96a1c', align: 'center', baseline: 'middle'
   })
-  // 指向箭头
+  // 指向箭头（紧贴目标黄框：目标在气泡下方→箭头悬在框上方；反之在框下方；水平对准目标中心）
   if (o.rect) {
     const below = o.rect.y + o.rect.h / 2 > by + bh
-    const ay = (below ? by + bh + 2 : by - 26) + Math.sin(o.time * 8) * 3
-    const cx = w / 2
-    ctx.fillStyle = '#ffd97a'
+    const ay = (below ? o.rect.y - 26 : o.rect.y + o.rect.h + 12) + Math.sin(o.time * 8) * 3
+    const cx = Math.max(30, Math.min(w - 30, o.rect.x + o.rect.w / 2))
+    ctx.fillStyle = '#e0452f'
     ctx.beginPath()
     if (below) {
       ctx.moveTo(cx - 10, ay); ctx.lineTo(cx + 10, ay); ctx.lineTo(cx, ay + 14)
@@ -597,6 +645,6 @@ module.exports = {
   roundRect, fillRR, strokeRR, setFont, text, wrapLines,
   hit, bg, lamp, button, bar, drawFace,
   Scroller,
-  modalLayout, drawModal, modalTouch,
+  modalLayout, drawModal, modalTouch, modalOutside,
   drawGuide
 }

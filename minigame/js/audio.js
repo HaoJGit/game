@@ -3,7 +3,7 @@
 
 const SRC = {
   flip: 'audio/flip.wav',
-  cut: 'audio/cut.wav',
+  cut: 'audio/cut.mp3', // 水果忍者切切音效（替换原 wav）
   place: 'audio/place.wav',
   season: 'audio/season.mp3', // 撒调料：用户自选的香料盐倾斜音效
   cash: 'audio/cash.wav',
@@ -61,69 +61,56 @@ function sizzleOff() {
   try { if (sizz) sizz.pause() } catch (e) { /* 忽略 */ }
 }
 
-// ============ 背景音乐（双场景切换：可爱日常 / 紧张交易） ============
-let bgm = null
-let bgmTrade = null
+// ============ 背景音乐（多场景切换：可爱日常 / 紧张交易 / 首页 / 烤肠） ============
+const BGM_SRC = {
+  cute: { file: 'audio/bgm.mp3', vol: 0.15 },        // 可爱日常
+  trade: { file: 'audio/bgm_trade.mp3', vol: 0.16 }, // 紧张交易
+  home: { file: 'audio/首页.mp3', vol: 0.15 },       // 首页 BGM
+  grill: { file: 'audio/烤肠.mp3', vol: 0.15 }       // 烤肠（营业）界面 BGM
+}
+const bgmCtxs = {}
 let bgmScene = 'cute'
 
-function ensureBgm() {
-  if (bgm) return
-  bgm = wx.createInnerAudioContext()
-  bgm.src = 'audio/bgm.mp3'
-  bgm.loop = true
-  bgm.volume = 0.15 // 全局 BGM 调柔：音量减半，不刺耳
-  bgm.onError = function (e) {
-    console.warn('bgm播放失败', e)
-    try { if (bgm && bgm.destroy) bgm.destroy() } catch (err) { /* 忽略 */ }
-    bgm = null
-  }
-}
-
-function ensureBgmTrade() {
-  if (bgmTrade) return
-  bgmTrade = wx.createInnerAudioContext()
-  bgmTrade.src = 'audio/bgm_trade.mp3'
-  bgmTrade.loop = true
-  bgmTrade.volume = 0.16 // 交易 BGM 同样调柔
-  bgmTrade.onError = function (e) {
-    console.warn('trade bgm播放失败', e)
-    try { if (bgmTrade && bgmTrade.destroy) bgmTrade.destroy() } catch (err) { /* 忽略 */ }
-    bgmTrade = null
-  }
+function ensureBgmScene(scene) {
+  if (bgmCtxs[scene]) return
+  const cfg = BGM_SRC[scene]
+  if (!cfg) return
+  try {
+    const a = wx.createInnerAudioContext()
+    a.src = cfg.file
+    a.loop = true
+    a.volume = cfg.vol // 全局 BGM 调柔：不刺耳
+    a.onError = function (e) {
+      console.warn(scene + ' bgm播放失败', e)
+      try { if (a.destroy) a.destroy() } catch (err) { /* 忽略 */ }
+      bgmCtxs[scene] = null
+    }
+    bgmCtxs[scene] = a
+  } catch (e) { /* 忽略 */ }
 }
 
 function setBgmScene(scene) {
-  if (bgmScene === scene) {
-    // 场景没变，但若处于暂停（如退后台回来）也要恢复播放
-    if (scene === 'trade') { try { if (bgmTrade) bgmTrade.play() } catch (e) { /* 忽略 */ } }
-    else { try { if (bgm) bgm.play() } catch (e) { /* 忽略 */ } }
-    return
-  }
+  if (!BGM_SRC[scene]) scene = 'cute'
+  const prev = bgmScene
   bgmScene = scene
   try {
-    if (scene === 'trade') {
-      ensureBgmTrade()
-      if (bgm) bgm.pause()
-      if (bgmTrade) bgmTrade.play()
-    } else {
-      if (bgmTrade) bgmTrade.pause()
-      ensureBgm()
-      if (bgm) bgm.play()
-    }
+    if (prev !== scene && bgmCtxs[prev]) bgmCtxs[prev].pause()
+    ensureBgmScene(scene)
+    // 场景没变，但若处于暂停（如退后台回来）也要恢复播放
+    if (bgmCtxs[scene]) bgmCtxs[scene].play()
   } catch (e) { /* 忽略 */ }
 }
 
 function startBgm() {
-  ensureBgm()
-  try { if (bgm && bgmScene === 'cute') bgm.play() } catch (e) { /* 忽略 */ }
+  setBgmScene(bgmScene)
 }
 
 function pauseBgm() {
-  try { if (bgm) bgm.pause() } catch (e) { /* 忽略 */ }
+  try { const a = bgmCtxs[bgmScene]; if (a) a.pause() } catch (e) { /* 忽略 */ }
 }
 
 function resumeBgm() {
-  try { if (bgm) bgm.play() } catch (e) { /* 忽略 */ }
+  try { const a = bgmCtxs[bgmScene]; if (a) a.play() } catch (e) { /* 忽略 */ }
 }
 
 module.exports = { play, startBgm, pauseBgm, resumeBgm, setBgmScene, sizzleOn, sizzleOff }

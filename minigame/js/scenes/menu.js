@@ -1,5 +1,6 @@
 'use strict'
-// 主菜单场景：夜市招牌标题 + 进度入口
+// 极简商店页（用户拍板）：首页只作为从合成页返回的商店入口，不再承载旧经营/债务剧情。
+// 仅两个入口：摊位升级·皮肤铺 / 继续合成。场景名保持 'menu'，供其它场景 G.go('menu') 返回。
 
 const SM = require('../scene.js')
 const store = require('../store.js')
@@ -32,368 +33,84 @@ function fatTitle(ctx, text, x, y, size) {
   ctx.fillText(text, x, y)
 }
 
+const WARM = {
+  cream: '#fff3e0',
+  brown: '#7a3f22',
+  brownDeep: '#4a2b17',
+  gold: '#ffd97a',
+  card: 'rgba(255,243,224,0.92)',
+  cardLine: 'rgba(122,63,34,0.35)'
+}
+
 const scene = {
-  sc: new ui.Scroller(),
   L: null,      // 布局矩形（每帧更新）
   press: null,  // 按下记录
-  modal: null,  // {m, L, onConfirm}
 
   enter() {
-    audio.setBgmScene('cute') // 回首页切回可爱日常 BGM
-    store.checkUnlocks()
-    store.checkStories()
-    store.save()
-    this.sc.off = 0
-    this.modal = null
-    // 阶段还款到期（或已逾期）：进首页先接催款电话
-    if (store.shouldDebtCall() && store.state.debt.callDay !== store.state.day) {
-      store.state.debt.callDay = store.state.day
-      store.save()
-      SM.G.go('debtcall', { from: 'menu' })
-      return
-    }
-    // 游戏目的指引：教学完成后首次回首页时触发（老玩家也补一次）
-    this.guide = (store.state.tutorialDone && !store.state.guides.menu) ? { idx: 0 } : null
+    audio.setBgmScene('home') // 回首页切首页 BGM
+    bg.load()                 // 加载新首页背景（幂等，bg.cover 需要）
+    this.press = null
+    this.L = null
   },
-
-  // 主线目的指引步骤：rect 返回内容坐标（渲染时换算成屏幕坐标）
-  guideSteps() {
-    const self = this
-    return [
-      {
-        text: '这就是你的主线目标：前世的 1 万网贷！赚到的钱在这张卡里还债——每还清一期算过一关，解锁一段剧情。还清 1 万 = 真结局「无债一身轻」！',
-        rect() { return self.L && self.L.debtCard }
-      },
-      {
-        text: '钱不够还债，就点「开始营业」多摆几晚；顺手去摊位升级、买调料，每晚能挣更多。加油，无债一身轻！',
-        rect() { return self.L && self.L.btns.start }
-      }
-    ]
-  },
-
-  finishGuide() {
-    this.guide = null
-    store.state.guides.menu = true
-    store.save()
-  },
-
-  update(dt) {
-    if (this.sc.dragging) { /* 滚动由 move 驱动 */ }
-  },
+  update() {},
 
   render(ctx) {
     const G = SM.G
-    const w = G.W, h = G.H
-    if (!bg.cover(ctx, 'home', w, h)) ui.bg(ctx, w, h)
-    // 顶部压暗保证标题可读
-    const shade = ctx.createLinearGradient(0, 0, 0, h * 0.45)
-    shade.addColorStop(0, 'rgba(20,8,4,0.55)')
+    const w = G.W || 375, h = G.H || 667
+    if (!bg.cover(ctx, 'home', w, h)) ui.bg(ctx, w, h) // 缺图暖色兜底，不留黑
+
+    // 顶部柔和压暗，保证白字标题可读（对齐首页视觉规范，不出现暗色硬边）
+    const shade = ctx.createLinearGradient(0, 0, 0, h * 0.42)
+    shade.addColorStop(0, 'rgba(20,8,4,0.5)')
     shade.addColorStop(1, 'rgba(20,8,4,0)')
     ctx.fillStyle = shade
-    ctx.fillRect(0, 0, w, h * 0.45)
-    ui.lamp(ctx, w - 46, 46, 13)
+    ctx.fillRect(0, 0, w, h * 0.42)
 
-    const L = this.L = { btns: {} }
     const pad = Math.round(w * 0.06)
+    const L = this.L = {}
+    // 游戏全称《重生之我在地摊卖淀粉肠》不能变：分两行居中显示，避免长标题溢出屏幕
+    let y = Math.round(h * 0.15)
+    const tSize = Math.min(34, Math.round(w * 0.09))
+    fatTitle(ctx, '重生之我在', w / 2, y, tSize)
+    y += Math.round(tSize * 1.05)
+    fatTitle(ctx, '地摊卖淀粉肠', w / 2, y, tSize)
+    y += 20
 
-    // 内容区（带滚动）
-    const scrollOff = this.sc.off
-    ctx.save()
-    ctx.translate(0, scrollOff)
-
-    let y = 150
-    // 标题字号自适应：保证「在地摊卖淀粉肠」7个字完整显示（白字粗描边）
-    const tSize = Math.min(Math.round(w * 0.15), Math.floor((w - pad * 2) / 7))
-    fatTitle(ctx, '重生之我', w / 2, y, tSize)
-    y += Math.round(tSize * 1.18)
-    fatTitle(ctx, '在地摊卖淀粉肠', w / 2, y, tSize)
-
-    // 醒目天数徽章：第 X 天（一眼看到当前进度）
-    y += 16
-    const dayW = Math.min(240, w - pad * 2)
-    const dayH = 56
-    const dayX = (w - dayW) / 2
-    ui.fillRR(ctx, dayX, y, dayW, dayH, 28, 'rgba(224,86,58,0.95)')
-    ui.strokeRR(ctx, dayX, y, dayW, dayH, 28, '#fff3dc', 3)
-    ui.text(ctx, '第 ' + store.state.day + ' 天', w / 2, y + dayH / 2 + 1, {
-      size: 26, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
+    // 金币条（合成金币，独立字段）
+    const pillW = 168, pillH = 38
+    ui.fillRR(ctx, w / 2 - pillW / 2, y, pillW, pillH, pillH / 2, 'rgba(255,243,224,0.92)')
+    ui.strokeRR(ctx, w / 2 - pillW / 2, y, pillW, pillH, pillH / 2, WARM.cardLine, 1.5)
+    ui.text(ctx, '🪙 金币 ' + store.state.mergeCoins, w / 2, y + pillH / 2, {
+      size: 17, weight: 'bold', color: WARM.brown, align: 'center', baseline: 'middle'
     })
-    y += dayH + 10
-    // 余额一行（半透明深底保证可读，不抢戏）
-    ui.fillRR(ctx, pad, y, w - pad * 2, 32, 16, 'rgba(15,10,18,0.6)')
-    ui.text(ctx, '余额 ¥' + store.state.money.toFixed(2) + ' · 累计卖出 ' + store.state.totalServed + ' 根', w / 2, y + 17, {
-      size: 14, weight: 'bold', color: '#fff8e8', align: 'center', baseline: 'middle'
-    })
-    y += 32 + 14
+    y += pillH + 40
 
-    // ---------- 前世债务（主线目标卡，紧凑版） ----------
-    const debt = store.state.debt
-    const st = store.debtStatus()
-    const tierNow = store.DEBT_TIERS[debt.tier]
-    const debtH = 120
-    L.debtCard = { x: pad, y, w: w - pad * 2, h: debtH }
-    ui.fillRR(ctx, pad, y, w - pad * 2, debtH, 16, '#fff2f0')
-    ui.strokeRR(ctx, pad, y, w - pad * 2, debtH, 16,
-      st.total > 0 ? '#f0a8a0' : '#a8d8b8', 2.5)
-    ui.text(ctx, '前世债务 · 1 万', pad + 14, y + 20, { size: 14, weight: 'bold', color: '#e05656' })
-    ui.text(ctx, st.total > 0 ? '第 ' + store.state.day + ' / 30 天' : '已还清 · 真结局达成',
-      w - pad - 14, y + 20, { size: 12, weight: 'bold', color: '#c8863a', align: 'right', baseline: 'middle' })
-    // 6 张白纸：每还一期烧掉一张（灰烬）；当前期带火苗
-    for (let i = 0; i < store.DEBT_TIERS.length; i++) {
-      const px = pad + 16 + i * 24
-      const py = y + 32
-      const burned = i < debt.tier
-      if (burned) {
-        ctx.fillStyle = 'rgba(120,110,100,0.5)'
-        ctx.beginPath()
-        ctx.moveTo(px, py + 16)
-        ctx.lineTo(px + 2, py + 4); ctx.lineTo(px + 8, py + 10)
-        ctx.lineTo(px + 14, py + 2); ctx.lineTo(px + 16, py + 16)
-        ctx.closePath(); ctx.fill()
-      } else {
-        ctx.fillStyle = i === debt.tier ? '#ffffff' : 'rgba(255,255,255,0.92)'
-        ctx.fillRect(px + 1, py, 14, 17)
-        ctx.strokeStyle = '#c9a86a'
-        ctx.lineWidth = 1
-        ctx.strokeRect(px + 1, py, 14, 17)
-        ctx.fillStyle = 'rgba(140,105,60,0.5)'
-        for (let l = 0; l < 3; l++) ctx.fillRect(px + 3, py + 4 + l * 4, 10, 1)
-        if (i === debt.tier && st.total > 0) {
-          ctx.fillStyle = Math.sin(SM.G.time * 7) > 0 ? '#ff8a4a' : '#ffb04a'
-          ctx.beginPath()
-          ctx.moveTo(px + 1, py)
-          ctx.lineTo(px + 6, py - 7); ctx.lineTo(px + 10, py)
-          ctx.closePath(); ctx.fill()
-        }
-      }
-    }
-    // 还款倒计时（右上）
-    if (st.total > 0 && st.nextDue) {
-      const urgent = st.daysLeft <= 1
-      ui.text(ctx, urgent ? '还款日就差 ' + st.daysLeft + ' 天！' : '距还款 ¥' + st.dueAmt + ' · ' + st.daysLeft + ' 天',
-        w - pad - 14, y + 40, {
-          size: 11, weight: 'bold', color: urgent ? '#d0302a' : '#d06050', align: 'right', baseline: 'middle'
-        })
-    }
-    // 进度条（本金）
-    ui.bar(ctx, pad + 14, y + 56, w - pad * 2 - 28, 8,
-      debt.paid / store.DEBT_TOTAL, '#ff8a5a', 'rgba(120,90,70,0.15)')
-    ui.text(ctx, '欠款总额 ¥' + st.total + (debt.accrued > 0 ? '（含利息 ¥' + Math.round(debt.accrued) + '）' : ''), pad + 14, y + 74, {
-      size: 10, color: '#8a7358', baseline: 'middle'
-    })
-    if (st.total > 0 && tierNow) {
-      ui.text(ctx, '利息 0.5%/天 · 早还早解脱', w - pad - 14, y + 74, {
-        size: 10, color: 'rgba(208,96,80,0.85)', align: 'right', baseline: 'middle'
-      })
-    }
-    if (st.total > 0 && tierNow) {
-      const canPay = store.state.money >= st.dueAmt
-      L.btns.pay = fatBtn(ctx, pad + 14, y + 84, w - pad * 2 - 28, 28,
-        canPay ? '#ff8a3d' : '#c9bcb2', canPay ? '#d96f22' : '#b0a49a',
-        '立即还款 ¥' + st.dueAmt + ' · 过一关看一段剧情', 12)
-    } else {
-      ui.text(ctx, '无债一身轻 · 这一世，你站住了', w / 2, y + 98, {
-        size: 12, weight: 'bold', color: ui.PAL.green, align: 'center', baseline: 'middle'
-      })
-    }
-    y += debtH + 14
-
-    // 菜单按钮（羊了个羊风：多彩胖按钮 + 白描边）
+    // 两个胖按钮（商店入口 / 继续合成）
     const bw = w - pad * 2
-    const hw = (bw - 14) / 2
-    // 拒绝过老刘（declined）：交易所入口暂时关闭，下次收摊会再被勾引
-    if (store.marketUnlocked() && !store.state.market.declined) {
-      L.btns.start = fatBtn(ctx, pad, y, hw, 50, '#ff8a3d', '#d96f22', '开始营业', 17)
-      L.btns.exchange = fatBtn(ctx, pad + hw + 14, y, hw, 50, '#8c6cff', '#6f52d6', '暗盘交易所', 15)
-    } else {
-      L.btns.start = fatBtn(ctx, pad, y, bw, 50, '#ff8a3d', '#d96f22', '开始营业', 18)
-    }
-    y += 50 + 12
-    L.btns.shop = fatBtn(ctx, pad, y, hw, 44, '#40c4b5', '#2ea395', '摊位升级', 15)
-    L.btns.collection = fatBtn(ctx, pad + hw + 14, y, hw, 44, '#5fa8ee', '#4a8ed0', '摊主图鉴', 15)
-    y += 44 + 12
-    // 下一天（不出摊直接跳到新的一天，始终可用；日切后回首页，还款到期会由催款电话接管）
-    L.btns.nextday = fatBtn(ctx, pad, y, bw, 34, '#c9c2d8', '#aca4bd', '不出摊 · 直接下一天', 13, { color: '#4a4458' })
-    y += 34 + 10
+    L.shop = fatBtn(ctx, pad, y, bw, 52, '#ff8a3d', '#d96f22', '摊位升级 · 皮肤铺', 17)
+    y += 52 + 16
+    L.merge = fatBtn(ctx, pad, y, bw, 52, '#40c4b5', '#2ea395', '继续合成', 18)
+    y += 52 + 22
 
-    ctx.restore()
-
-    // 设置滚动范围（y 即内容总高）
-    this.sc.setMax(y, h)
-
-    // ---------- 还款警报横幅（固定层，醒目大提示：≤3 天或已逾期） ----------
-    const dst = store.debtStatus()
-    if (dst.total > 0 && store.marketUnlocked() && (dst.overdue > 0 || (dst.daysLeft != null && dst.daysLeft <= 3))) {
-      const urgent2 = dst.overdue > 0 || dst.daysLeft === 0
-      const pulse = Math.sin(SM.G.time * 5) > 0
-      const bh = 36
-      const bx = pad
-      const byB = 50
-      ui.fillRR(ctx, bx, byB, bw, bh, 18, urgent2 ? (pulse ? '#e0392e' : '#c83228') : '#ff8a3d')
-      ui.strokeRR(ctx, bx, byB, bw, bh, 18, '#ffffff', 2.5)
-      const warn = dst.overdue > 0
-        ? '已逾期 ×' + dst.overdue + '！期款已涨到 ¥' + dst.dueAmt
-        : (dst.daysLeft === 0 ? '今晨就是还款日！快去暗盘还 ¥' + dst.dueAmt : '还款倒计时 ' + dst.daysLeft + ' 天 · 需还 ¥' + dst.dueAmt)
-      ui.text(ctx, warn, w / 2, byB + bh / 2 + 1, {
-        size: 13, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
-      })
-    }
-
-    // 重置存档：固定在左上角，任何滚动状态下都在原位
-    L.btns.reset = ui.button(ctx, pad, 12, 92, 30, '重置存档', {
-      bg: 'rgba(0,0,0,0.45)', color: '#a89bad', size: 12, weight: 'normal', radius: 15
+    // 小字提示
+    ui.text(ctx, '合成赚金币 · 买皮肤装扮你的小摊', w / 2, y, {
+      size: 13, color: 'rgba(255,243,224,0.9)', align: 'center', baseline: 'middle'
     })
-
-    // 模态
-    if (this.modal) {
-      this.modal.L = ui.modalLayout(w, h, this.modal.m)
-      ui.drawModal(ctx, w, h, this.modal.m, this.modal.L)
-    }
-
-    // 主线目的指引（最上层）
-    if (this.guide) {
-      const steps = this.guideSteps()
-      const st = steps[this.guide.idx]
-      const r = st.rect ? st.rect() : null
-      const rect = r ? { x: r.x, y: r.y + this.sc.off, w: r.w, h: r.h } : null
-      this.L.guideSkip = ui.drawGuide(ctx, w, h, {
-        text: st.text, rect, idx: this.guide.idx, total: steps.length, time: G.time
-      })
-    }
   },
 
-  down(x, y) {
-    if (this.modal) return
-    this.sc.down(y)
-    this.press = { x, y }
-  },
-
-  // 还债：还当前一期 → 弹出该期剧情 + 奖励
-  onPayDebt() {
-    const G = SM.G
-    const tier = store.DEBT_TIERS[store.state.debt.tier]
-    if (!tier) return
-    if (store.state.money < tier.amount) {
-      G.showText('余额不够，再摆几晚摊')
-      return
-    }
-    this.modal = {
-      m: {
-        title: '还债',
-        lines: ['拿出 ' + tier.amount + ' 元还第 ' + (store.state.debt.tier + 1) + ' 期？', '还完手头就紧了。'],
-        confirmLabel: '还债',
-        confirmColor: '#ffc93c',
-        cancelLabel: '再想想'
-      },
-      onConfirm: () => {
-        const t = store.payDebtTier()
-        if (!t) return
-        G.showText(t.title + ' · 奖励 +' + t.reward + ' 元')
-        // 弹出该期剧情
-        const lines = ui.wrapLines(G.ctx, t.text, G.W * 0.86 - 48, 14).slice(0, 6)
-        this.modal = {
-          m: {
-            title: t.title,
-            lines: lines.concat(['', '还清奖励 +' + t.reward + ' 元']),
-            buttons: ['挺好的'],
-            buttonColors: ['#2f7a4a'],
-            buttonSize: 15
-          },
-          onButton() {}
-        }
-      }
-    }
-  },
-
-  move(x, y) {
-    if (this.modal) return
-    this.sc.move(y)
-  },
+  down(x, y) { this.press = { x: x, y: y } },
+  move(x, y) {},
 
   up(x, y) {
-    const G = SM.G
-    // 模态
-    if (this.modal) {
-      const r = ui.modalTouch(this.modal.m, this.modal.L, x, y)
-      if (r === 'confirm') {
-        const cb = this.modal.onConfirm
-        this.modal = null
-        if (cb) cb()
-      } else if (r === 'cancel') {
-        this.modal = null
-      }
-      return
-    }
-
-    const scrolled = this.sc.moved
-    this.sc.up()
-    if (scrolled) return
-
     const start = this.press
     this.press = null
-    if (!start) return
+    if (!start || !this.L) return
     if (Math.abs(x - start.x) > 30 || Math.abs(y - start.y) > 30) return
 
-    const L = this.L
-    if (!L) return
-    const cy = y - this.sc.off // 按钮在内容坐标系，需换算
-
-    // 主线目的指引：接管一切点击
-    if (this.guide) {
-      const steps = this.guideSteps()
-      if (L.guideSkip && ui.hit(L.guideSkip, x, y)) {
-        this.finishGuide()
-        return
-      }
-      this.guide.idx++
-      if (this.guide.idx >= steps.length) this.finishGuide()
-      return
-    }
-
-    if (ui.hit(L.btns.start, x, cy)) {
-      G.go('game')
-    } else if (L.btns.exchange && ui.hit(L.btns.exchange, x, cy)) {
-      G.go('exchange')
-    } else if (L.btns.nextday && ui.hit(L.btns.nextday, x, cy)) {
-      // 不出摊直接下一天：日切后回首页（该干嘛干嘛；还款到期由催款电话接管）
-      const res = store.skipStallDay()
-      store.checkUnlocks()
-      store.checkStories()
-      store.save()
-      if (res.reset) {
-        // 死线/逾期×2：催收的终极电话，还不上就破产重生
-        G.go('debtcall', { from: 'menu', forced: res.reason })
-      } else {
-        if (res.repaid) G.showText('清晨已还清 ' + res.repaid.title + ' · 奖励 +' + res.repaid.reward + ' 元')
-        if (res.overdue) G.showText('还款日没凑够钱！期款涨到 ¥' + store.debtStatus().dueAmt + '，宽限 3 天')
-        G.go('menu')
-      }
-    } else if (L.btns.pay && ui.hit(L.btns.pay, x, cy)) {
-      this.onPayDebt()
-    } else if (ui.hit(L.btns.shop, x, cy)) {
-      G.go('shop')
-    } else if (ui.hit(L.btns.collection, x, cy)) {
-      G.go('collection')
-    } else if (ui.hit(L.btns.reset, x, y)) { // 左上角固定按钮，屏幕坐标
-      this.modal = {
-        m: {
-          title: '重置存档',
-          lines: ['确定清空所有进度，重新开始摆摊吗？'],
-          confirmLabel: '重置',
-          confirmColor: '#d92b1f',
-          cancelLabel: '取消'
-        },
-        onConfirm() {
-          store.resetSave()
-          store.checkUnlocks()
-          G.showText('已重新开始')
-        }
-      }
-    }
+    if (ui.hit(this.L.shop, x, y)) { SM.G.go('skinShop'); return }
+    if (ui.hit(this.L.merge, x, y)) { SM.G.go('merge'); return }
   }
 }
-
-// 注入全局上下文引用：SceneManager.setEnv(G)（入口调用）
 
 SM.register('menu', scene)
 module.exports = scene

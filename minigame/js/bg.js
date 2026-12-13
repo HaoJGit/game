@@ -5,12 +5,17 @@ let started = false
 function load() {
   if (started) return
   started = true
-  const names = ['home', 'stall', 'cut']
-  for (const n of names) {
+  // 首页背景已换新（与棋盘同系列的夜市地摊风），其余沿用原图
+  const files = {
+    home: 'img/bg_home_new.jpg', // 新首页背景；如需回退改为 img/bg_home.jpg
+    stall: 'img/bg_stall.jpg',
+    cut: 'img/bg_cut.jpg'
+  }
+  for (const n in files) {
     try {
       const im = wx.createImage()
       im.onload = function () { imgs[n] = im }
-      im.src = 'img/bg_' + n + '.jpg'
+      im.src = files[n]
     } catch (e) {
       console.warn('背景加载失败', n, e)
     }

@@ -16,6 +16,7 @@ const defaults = () => ({
     price: 0,   // 0:3元 1:4元 2:5元（子弹时间+0.5s/级）
     cart: 0,        // 0:三轮车 1:餐车（队列/客流/烤糊宽限）
     warehouse: 0,   // 仓库扩容 -> 香肠库存上限
+    goods: 0,       // 暗盘仓位扩容 -> 炒货持仓上限（商店购买）
     neon: 0,        // 霓虹灯串 -> 奇葩肠出现概率
     marinade: 0     // 秘制腌料 -> 撒料附加费加成
   },
@@ -23,6 +24,8 @@ const defaults = () => ({
   specials: ['plain'],          // 已购奇葩肠（普通淀粉肠自带，其余商店购买）
   unlockedCustomers: ['worker', 'student'],
   unlockedStories: [],
+  storyFlags: {},               // 剧情行为标记：碎片改行为触发（liuInvited/exServed/tier5Paid/heatHigh/copAllin 等）
+  unlockedAch: [],              // 已达成成就 id（含暗盘成就）
   sausageStock: 8,              // 香肠库存（玩家花钱补货，1元/根，开局送8根）
   nextNight: { flow: 1, payout: 0 }, // 下一晚增益与进账
   fridge: false,                // 老人送的冰柜（品质+5%）
@@ -31,17 +34,28 @@ const defaults = () => ({
   spiceUnlocked: false,         // 爆辣挑战资格（商店花100元解锁）
   tutorialDone: false,          // 是否完成新手引导
   prologueSeen: false,          // 是否看过序章三屏（首次启动播放）
-  guides: { menu: false, shop: false, collection: false, exchange: false, spice: false }, // 各页首次指引（spice=首次开启爆辣挑战）
+  guides: { menu: false, shop: false, collection: false, exchange: false, spice: false, gameReplenish: false }, // 各页首次指引（看过永久记住；gameReplenish=补货按钮）
   debt: { paid: 0, tier: 0, accrued: 0, dueMult: 1, overdue: 0, graceUntil: 0 }, // 前世债务：已还 / 期数 / 累计利息 / 逾期罚金倍数 / 逾期次数 / 宽限截止日
-  market: {                     // 夜市暗盘（期货交易所）
+  // 来源账本：钱不分家（仍是单个 state.money），但每笔进账记来路 —— 还款选择 / 心魔 / 结局都读它
+  ledger: { sweat: 0, hot: 0, heat: 0, hotRatio: 0 }, // 血汗钱累计 / 快钱累计 / 心魔值(0..6) / 快钱占比
+  market: {                     // 夜市暗盘（行情交易所）
     prices: {}, prev: {}, avg: {}, holdings: {}, streak: {},
     news: [], tip: null, trapped: 0, effects: null,
     lastDay: 0, investedTotal: 0, earnedTotal: 0, bigWins: 0,
+    newsPopupDay: 0,                  // 每日新闻弹窗：最后弹出过的天数，同一天只弹一次
     invited: false, declined: false,  // 老刘勾引：已邀请 / 被拒绝（拒绝后隐藏交易所入口，下次收摊再勾引）
-    accepted: false                   // 玩家接受老刘邀请 → 交易所才真正解锁（默认关闭，期货必须由老刘开启）
+    accepted: false,                  // 玩家接受老刘邀请 → 交易所才真正解锁（默认关闭，暗盘由老刘开启）
+    liuTreated: false                 // 老刘请客：第一次买大豆的第一份已免单
   },
-  lastNight: null
+  lastNight: null,
+  // ---------- 合成玩法独立收集（不污染旧经营系统的 money/ledger） ----------
+  mergeCoins: 0,                      // 合成金币：合成肠摊产出，仅用于皮肤商店
+  ownedSkins: ['stall'],              // 已拥有皮肤 id（默认只有普通地摊）
+  equippedSkin: 'stall'               // 当前装备皮肤 id
 })
+
+// 皮肤商店价格表（金币价，普通地摊免费）。放在 defaults 后便于导出。
+const SKIN_PRICES = { stall: 0, newyear: 40, snow: 80, sakura: 150 }
 
 const state = defaults()
 
@@ -55,11 +69,26 @@ function loadSave() {
       if (state.debt && state.debt.accrued == null) { state.debt.accrued = 0; state.debt.dueMult = 1; state.debt.overdue = 0; state.debt.graceUntil = 0 }
       if (state.market && state.market.prices == null) state.market = defaults().market
       if (state.guides && state.guides.exchange == null) state.guides.exchange = false
+      if (state.guides && state.guides.gameReplenish == null) state.guides.gameReplenish = false
+      if (state.upgrades && state.upgrades.goods == null) state.upgrades.goods = 0 // 旧存档补暗盘仓位等级
       if (state.prologueSeen == null) state.prologueSeen = false
       // 旧存档迁移：accepted 字段新增——曾进过交易所或已受邀请且未拒绝的，视为已解锁
       if (state.market && state.market.accepted == null) {
         state.market.accepted = !!((state.guides && state.guides.exchange) || (state.market.invited && !state.market.declined))
       }
+      if (state.market && state.market.liuTreated == null) state.market.liuTreated = false
+      if (state.market && state.market.newsPopupDay == null) state.market.newsPopupDay = 0
+      // 来源账本迁移（旧存档从零记账，不丢钱）
+      if (!state.storyFlags) state.storyFlags = {}
+      if (!state.ledger) state.ledger = { sweat: 0, hot: 0, heat: 0, hotRatio: 0 }
+      if (state.ledger.heat == null) state.ledger.heat = 0
+      if (state.ledger.sweat == null) state.ledger.sweat = 0
+      if (state.ledger.hot == null) state.ledger.hot = 0
+      if (state.ledger.hotRatio == null) state.ledger.hotRatio = 0
+      // 合成玩法迁移（老存档补默认，不影响旧经营字段）
+      if (state.mergeCoins == null) state.mergeCoins = 0
+      if (!state.ownedSkins) state.ownedSkins = ['stall']
+      if (state.equippedSkin == null) state.equippedSkin = 'stall'
     }
   } catch (e) {
     console.warn('读取存档失败', e)
@@ -76,9 +105,74 @@ function save() {
 
 function resetSave() {
   const seen = state.prologueSeen // 重开一世不重播序章
+  const guides = state.guides     // 各页首次指引看过一次永久记住，重生后不再重播
+  const tutDone = state.tutorialDone // 烤肠新手教学也只做一次，重生直接开玩
+  // 合成金币与皮肤是永久收集（皮肤购买的价值锚点），参照 tutorialDone/guides 惯例保留，不随重置丢失
+  const mergeCoins = state.mergeCoins
+  const ownedSkins = state.ownedSkins
+  const equippedSkin = state.equippedSkin
   Object.assign(state, defaults())
   if (seen) state.prologueSeen = true
+  if (guides) state.guides = guides
+  if (tutDone) state.tutorialDone = true
+  if (mergeCoins != null) state.mergeCoins = mergeCoins
+  if (ownedSkins && ownedSkins.length) state.ownedSkins = ownedSkins.slice()
+  if (equippedSkin && state.ownedSkins.indexOf(equippedSkin) >= 0) state.equippedSkin = equippedSkin
   save()
+}
+
+// ---------- 合成玩法：金币与皮肤商店 ----------
+// 金币独立于 state.money，不进来源账本，不参与旧经营/还债结算。
+function addMergeCoins(n) {
+  if (!(n > 0)) return
+  state.mergeCoins = Math.round((state.mergeCoins + n) * 100) / 100
+  save()
+}
+
+// 购买投放物（L2/L3）：金币足够 → 扣款 + 存档，返回 true；否则 false。
+// 只做扣款，次数由合成场景自己加；不写死等级表，由调用方限定 L2/L3。
+function spendMergeCoins(n) {
+  if (!(n > 0)) return false
+  if (!(state.mergeCoins >= n)) return false
+  state.mergeCoins = Math.round((state.mergeCoins - n) * 100) / 100
+  save()
+  return true
+}
+
+// 购买皮肤：id 合法、未拥有、金币足够 → 扣款 + 入库 + 存档，返回 true；否则 false。
+function buySkin(id) {
+  if (!Object.prototype.hasOwnProperty.call(SKIN_PRICES, id)) return false
+  if (!state.ownedSkins) state.ownedSkins = ['stall']
+  if (state.ownedSkins.indexOf(id) >= 0) return false
+  const price = SKIN_PRICES[id]
+  if (!(state.mergeCoins >= price)) return false
+  state.mergeCoins = Math.round((state.mergeCoins - price) * 100) / 100
+  state.ownedSkins.push(id)
+  save()
+  return true
+}
+
+// ---------- 来源账本：给每笔进账打来路标签 ----------
+// 钱包仍是单个 state.money；账本只在后台记来路，UI / 剧情通过它显现「站住 vs 走捷径」
+function recalcHotRatio() {
+  const L = state.ledger
+  const sum = L.sweat + L.hot
+  L.hotRatio = sum > 0 ? Math.round((L.hot / sum) * 1000) / 1000 : 0
+}
+function creditSweat(n) { // 血汗钱进账：卖肠 / 砍价 / 目标奖金 / 爆辣奖金
+  if (!(n > 0)) return
+  state.ledger.sweat = Math.round((state.ledger.sweat + n) * 100) / 100
+  recalcHotRatio()
+}
+function creditHot(n) { // 快钱进账：暗盘卖出 / 强平变现
+  if (!(n > 0)) return
+  state.ledger.hot = Math.round((state.ledger.hot + n) * 100) / 100
+  recalcHotRatio()
+}
+function addHeat(n) { // 心魔值：用快钱还债的次数，0..6
+  const L = state.ledger
+  L.heat = Math.max(0, Math.min(6, Math.round((L.heat + n) * 10) / 10))
+  if (L.heat >= 4) markStoryFlag('heatHigh') // 心魔过重：碎片八提前解锁（他已不肯见你）
 }
 
 // ---------- 派生数据 ----------
@@ -158,6 +252,11 @@ const UPGRADES = [
     id: 'marinade', name: '秘制腌料',
     desc: ['撒料附加费正常', '撒料附加费 +50%', '撒料附加费 +100%'],
     costs: [0, 220, 550]
+  },
+  {
+    id: 'goods', name: '暗盘仓位',
+    desc: ['炒货仓位 30 份', '炒货仓位 60 份', '炒货仓位 120 份', '炒货仓位 240 份'],
+    costs: [0, 200, 500, 1100]
   }
 ]
 
@@ -244,7 +343,7 @@ const CUSTOMERS = [
   { id: 'coder', name: '程序员', hint: '累计卖出30根解锁', qty: [1, 2], patience: 34, tip: 1.3, face: '#dfae83', hair: '#16130f', served: 30, look: { hair: 'flat', eyes: 'glasses', mouth: 'flat', ex: ['stubble'] } },
   { id: 'blogger', name: '探店网红', hint: '第6天解锁', qty: [2, 3], patience: 30, tip: 2, face: '#f0c39a', hair: '#4a2f1d', look: { hair: 'slick', eyes: 'shades', mouth: 'smile', ex: [] } },
   { id: 'kid', name: '嘴馋小孩', hint: '累计卖出60根解锁', qty: [1, 2], patience: 40, tip: 0.8, face: '#f2c9a4', hair: '#221a12', served: 60, look: { hair: 'bangs', eyes: 'big', mouth: 'open', ex: ['drool'] } },
-  { id: 'exself', name: '前世的自己', hint: '第10天解锁', qty: [2, 3], patience: 60, tip: 3, face: '#c9976c', hair: '#111111', look: { hair: 'messy', eyes: 'tired', mouth: 'frown', ex: ['stubble'] } },
+  { id: 'exself', name: '前世的自己', hint: '第6天解锁', qty: [2, 3], patience: 60, tip: 3, face: '#c9976c', hair: '#111111', look: { hair: 'messy', eyes: 'tired', mouth: 'frown', ex: ['stubble'] } },
   { id: 'boss', name: '夜市霸主', hint: '第15天解锁', qty: [3, 5], patience: 48, tip: 2.5, face: '#a86b45', hair: '#1a1512', look: { hair: 'slick', eyes: 'brow', mouth: 'grin', ex: ['chain'] } },
   { id: 'spiceking', name: '辣王', hint: '爆辣挑战成功后来捧场', qty: [2, 4], patience: 55, tip: 3, face: '#d97a4a', hair: '#7a1f0a', look: { hair: 'band', eyes: 'brow', mouth: 'grin', ex: ['stache', 'sweat'] } }
 ]
@@ -267,25 +366,69 @@ function customerUnlocked(c) {
 
 function checkUnlocks() {
   CUSTOMERS.forEach(customerUnlocked)
+  // 成就检测：含暗盘成就，达成的记入 unlockedAch（图鉴「成就」页展示）
+  ACHIEVEMENTS.forEach(a => {
+    if (state.unlockedAch.indexOf(a.id) < 0) {
+      let ok = false
+      try { ok = !!a.check(state) } catch (e) { ok = false }
+      if (ok) state.unlockedAch.push(a.id)
+    }
+  })
 }
 
 // ---------- 剧情碎片 ----------
+// need: 行为标记名（满足即解锁，不受 day 限制）；alt: 或条件标记（满足也可解锁）
+// 碎片一/四绑第 1 晚老刘邀请，碎片五绑「他」现身服务，碎片八绑第 5 期还清或心魔过重——故事由玩家行为推进
 const STORIES = [
-  { id: 1, day: 2, title: '碎片一 · 债', text: '前世你欠了网贷 1 万，催收电话打到爸妈手机上。这一世，你只想一根一根肠，把钱挣干净。' },
+  { id: 1, day: 2, need: 'liuInvited', title: '碎片一 · 债', text: '前世你欠了网贷 1 万，催收电话打到爸妈手机上。这一世，你只想一根一根肠，把钱挣干净。' },
   { id: 2, day: 4, title: '碎片二 · 摊', text: '这个三轮车是舅公传给你的。他说：夜市不骗肯站住的人。车把上还刻着 2008。' },
-  { id: 3, day: 6, title: '碎片三 · 人', text: '你记得前世有个女孩每晚都来买两根，从不加辣。后来她再也没来过。这一世你想问问她名字。' },
-  { id: 4, day: 8, title: '碎片四 · 竞争', text: '街尾老刘的烤肠摊下个月要改成炸串。夜市的江湖，比你想象的凉薄。' },
-  { id: 5, day: 10, title: '碎片五 · 自己', text: '昨晚收摊，你看见一个穿旧夹克的年轻人在摊前站了很久。长得和前世的你一模一样。' },
+  { id: 3, day: 6, title: '碎片三 · 人', text: '你记得前世有个人每晚都来买两根，从不加辣。后来他再也没来过。这一世你想问问他名字。' },
+  { id: 4, day: 8, need: 'liuInvited', title: '碎片四 · 竞争', text: '街尾老刘的烤肠摊下个月要改成炸串。夜市的江湖，比你想象的凉薄。' },
+  { id: 5, day: 10, need: 'exServed', title: '碎片五 · 自己', text: '昨晚收摊，那个从不加辣的人又来了，穿着旧夹克，在摊前站了很久。你认出他了——长得和前世的你一模一样。' },
   { id: 6, day: 13, title: '碎片六 · 城管', text: '城管老周其实记得你。他说：别跑，把秤摆正，占道少半米，我不为难你。' },
   { id: 7, day: 16, title: '碎片七 · 信号', text: '你把摊车擦得锃亮，灯泡换成新的。有人举着手机拍你——前世这条街，从没人拍过你。' },
-  { id: 8, day: 20, title: '碎片八 · 重生的答案', text: '原来重生不是让你暴富，是让你再站一次这个路口，把每一根肠，烤得刚刚好。' }
+  { id: 8, day: 28, need: 'tier5Paid', alt: 'heatHigh', title: '碎片八 · 重生的答案', text: '你又站到了那个路口。那个穿旧夹克的人来过——有时他会问「这钱挣得踏实吗」，有时他只是看一眼就走。你忽然懂了：重生不是让你暴富，是让你再站一次这个路口，把每一根肠，烤得刚刚好。' }
 ]
+
+// 终章三分支：按快钱占比（hotRatio）+ 心魔（heat）决定「他」在路口说什么
+// [PLACEHOLDER] 阈值 0.15 / 0.40 需 playtest 校准；图鉴会明确标注解锁条件
+function endingBranch() {
+  const r = state.ledger.hotRatio || 0
+  if (r > 0.40) {
+    return {
+      id: 'gambler', name: '赌徒线', tone: '#ff9a7a',
+      title: '终章 · 差一点就成了他',
+      text: '债还清了。路口那个穿旧夹克的人没说话，把夹克脱下来披在你身上，转身走了。你忽然明白——他不是别人，是走了捷径的你自己。成就解锁：差一点就成了他。'
+    }
+  }
+  if (r < 0.15) {
+    return {
+      id: 'stall', name: '摊主线', tone: '#8fe0a8',
+      title: '终章 · 无债一身轻',
+      text: '1 万，一根肠一根肠地还完了。他又站在路口，最后问了那句老问题：这钱，挣得踏实吗？你点了点头。他笑了，走进夜色。这一世，你站住了。'
+    }
+  }
+  return {
+    id: 'balance', name: '平衡线', tone: '#ffd97a',
+    title: '终章 · 正经生意',
+    text: '你把快钱赚来的每一分都投回了摊子，换了新餐车。他坐下来，第一次买了一根——不加辣。他说：这回闻着，像正经生意了。隐藏结局达成。'
+  }
+}
+
+function markStoryFlag(k) {
+  if (!k || state.storyFlags[k]) return
+  state.storyFlags[k] = true
+  checkStories()
+  save()
+}
 
 function checkStories() {
   STORIES.forEach(s => {
-    if (state.day >= s.day && !state.unlockedStories.includes(s.id)) {
-      state.unlockedStories.push(s.id)
-    }
+    if (state.unlockedStories.includes(s.id)) return
+    const flagHit = s.need && state.storyFlags[s.need]
+    const altHit = s.alt && state.storyFlags[s.alt]
+    const dayHit = !s.need && state.day >= s.day
+    if (flagHit || altHit || dayHit) state.unlockedStories.push(s.id)
   })
 }
 
@@ -386,81 +529,145 @@ function buySausages(n) {
 // ---------- 还债主线（前世网贷 1 万，游戏元直接计，不搞换算） ----------
 const DEBT_TOTAL = 10000
 
+// 期款曲线：前低后高，合计仍为 DEBT_TOTAL=10000（守住「1 万网贷」正史）。
+// 修复诊断 P0-4：旧曲线首期 800/第 8 天，45 秒夜晚下数学不可达；改为首期 500/第 10 天，压迫留到后期。
+// [PLACEHOLDER] 需以 5 种子 × 31 天模拟校准：认真玩通关率 ≥60%，纯摆摊能活到第 20 天。
 const DEBT_TIERS = [
   {
-    amount: 800, reward: 100, title: '第 1 期 · 第一笔',
+    amount: 500, reward: 100, title: '第 1 期 · 第一笔',
     text: '还清第一笔，催收电话安静了一整天。楼下健身房老板订了五十根加班肠，100 元定金已经打到你卡上。'
   },
   {
-    amount: 1500, reward: 200, title: '第 2 期 · 电话少了',
+    amount: 1000, reward: 200, title: '第 2 期 · 电话少了',
     text: '你给爸妈转了这一世的第一笔钱，备注：儿子挺好的，别担心。代驾群的老陈把你拉进了夜市互助群。'
   },
   {
-    amount: 2000, reward: 300, title: '第 3 期 · 新链条',
+    amount: 1500, reward: 300, title: '第 3 期 · 新链条',
     text: '舅公的三轮车换了新链条，骑起来咯吱声轻了。舅公在电话里说：车是旧的，人是新的。'
   },
   {
-    amount: 2500, reward: 400, title: '第 4 期 · 她的名字',
-    text: '那个每晚买两根、从不加辣的女孩，你终于问到了她的名字。她说：你的肠，比别家的干净。'
+    amount: 2000, reward: 400, title: '第 4 期 · 他的名字',
+    text: '那个每晚买两根、从不加辣的他，你终于问到了名字。他笑了笑：你的肠，比别家的干净——就是不肯说，他到底是谁。'
   },
   {
-    amount: 1600, reward: 500, title: '第 5 期 · 街坊',
+    amount: 2500, reward: 500, title: '第 5 期 · 街坊',
     text: '老刘的炸串摊开张了，开张那天他送了你一把新竹签。夜市的江湖，好像也没那么凉薄。'
   },
   {
-    amount: 1600, reward: 800, title: '终章 · 无债一身轻',
-    text: '1 万，一根肠一根肠地还完了。原来重生不是让你暴富——是让你把欠下的，一口一口还回去。这一世，你站住了。'
+    amount: 2500, reward: 800, title: '终章 · 无债一身轻',
+    text: '1 万，一根肠一根肠地还完了。那个穿旧夹克的人最后问了你一句「这钱，挣得踏实吗」，你点了点头。他笑了，转身走进夜色。这一世，你站住了。'
   }
 ]
 
-// 还当前一期债（首页手动提前还款）：需付 = 期款×逾期倍数 + 累计利息（先息后本）
-// 成功返回该期剧情对象，钱不够返回 null
-function payDebtTier() {
+// 还款来源：'sweat' 血汗钱（干净但付全额利息）/ 'hot' 快钱（跳过利息但 heat+1）/ 'mix' 混还（利息减半 heat+0.5）
+// 快钱必须真有优势，选择才是真两难；血汗钱靠累计卖肠收入达标，快钱靠累计暗盘收入达标。
+function repayOption(source) {
   const t = DEBT_TIERS[state.debt.tier]
   if (!t) return null
-  const due = Math.round((t.amount * state.debt.dueMult + state.debt.accrued) * 10) / 10
-  if (state.money < due) return null
-  state.money -= due
+  const src = source || 'sweat'
+  const base = Math.round(t.amount * state.debt.dueMult * 10) / 10
+  const interest = state.debt.accrued || 0
+  let pay, heatGain, skipInterest, pool, label, poolName
+  if (src === 'hot') {
+    pay = base; heatGain = 1; skipInterest = interest
+    pool = state.ledger.hot; label = '快钱还'; poolName = '暗盘累计'
+  } else if (src === 'mix') {
+    pay = Math.round((base + interest * 0.5) * 10) / 10; heatGain = 0.5
+    skipInterest = Math.round(interest * 0.5 * 10) / 10
+    pool = state.ledger.sweat + state.ledger.hot; label = '混着还'; poolName = '来路合计'
+  } else {
+    pay = Math.round((base + interest) * 10) / 10; heatGain = 0; skipInterest = 0
+    pool = state.ledger.sweat; label = '血汗钱还'; poolName = '摆摊累计'
+  }
+  const moneyOk = state.money >= pay
+  const poolOk = pool >= pay
+  return {
+    ok: moneyOk && poolOk, moneyOk, poolOk, pay, heatGain, skipInterest, pool, poolName, label, source: src,
+    reason: !moneyOk ? '手头钱不够' : !poolOk ? poolName + '还不够（' + Math.floor(pool) + '/' + pay + '）' : ''
+  }
+}
+
+// 还当前一期债（首页手动提前还款 / 催款电话）：按来源结算，成功返回该期剧情对象
+function payDebtTier(source) {
+  const opt = repayOption(source)
+  if (!opt || !opt.ok) return null
+  const t = DEBT_TIERS[state.debt.tier]
+  state.money = Math.round((state.money - opt.pay) * 100) / 100
   state.debt.paid += t.amount
   state.debt.accrued = 0
   state.debt.dueMult = 1
   state.debt.graceUntil = 0
   state.debt.tier++
   state.money += t.reward
+  addHeat(opt.heatGain)
+  if (state.debt.tier >= 5) markStoryFlag('tier5Paid') // 第 5 期还清 → 碎片八（终章前置）
   save()
-  return t
+  // 最后一期还清 → 按 hotRatio 走三分支结局（两处还款入口共用同一返回对象）
+  const done = state.debt.tier >= DEBT_TIERS.length
+  const end = done ? endingBranch() : null
+  return Object.assign({}, t, end ? {
+    title: end.title, text: end.text, branch: end.id, branchName: end.name
+  } : {}, {
+    paid: opt.pay, source: opt.source, heatGain: opt.heatGain, skippedInterest: opt.skipInterest
+  })
 }
 
-// ---------- 夜市暗盘（清晨期货交易所） ----------
+// ---------- 夜市暗盘（清晨行情交易所） ----------
 const FEE = 0.015                   // 买入手续费（老刘的茶水费），卖出免税（模拟校准：3% 会让任何策略都是负期望）
 const CASH_CAP = 0.8                // 单笔买入 ≤ 当前现金 80%
-const DUE_DAYS = [8, 16, 21, 26, 29, 31] // 第 D 天晨还款（前松后紧；31=30天死线，最后一次机会）
+// 第 D 天晨还款（前松后紧；首期由第 8 天挪到第 10 天，给 45 秒短夜晚留够两层缓冲）
+// 31 = 死线（台词原写「30 天到了」，统一为 31 天）
+const DUE_DAYS = [10, 16, 21, 25, 28, 31]
 const DEADLINE_DAY = 31             // 31 天晨还款尝试后仍有欠款 → 重置
 const INTEREST_RATE = 0.002         // 每晨 剩余债务 × 0.2%（利滚利，模拟校准值）
 const OVERDUE_GRACE = 3             // 逾期宽限：顺延 3 天内不重复催收
 
-// 商品池：20 种 · 三档（cat A 夜市联动 / B 民生妖货 / C 大宗暗盘）
+// 商品池：40 种 · 三档（cat A 夜市生意链 / B 民生妖货 / C 收藏硬货）
+// 价格/持仓/情报均按 id 动态存取，新增品种无需改价格算法；unlockDay 让高价收藏品随剧情逐步登场
 const GOODS = [
+  // A 档 · 夜市生意链（和你的摊子同一条街）
   { id: 'starch', name: '淀粉', cat: 'A', base: 8, vol: 0.15 },
   { id: 'chili', name: '辣椒', cat: 'A', base: 20, vol: 0.35 },
   { id: 'cumin', name: '孜然', cat: 'A', base: 35, vol: 0.25 },
   { id: 'oil', name: '食用油', cat: 'A', base: 45, vol: 0.2 },
   { id: 'skewer', name: '竹签', cat: 'A', base: 3, vol: 0.08 },
   { id: 'tricycle', name: '舅公的三轮车', cat: 'A', base: 180, vol: 0.6 },
+  { id: 'flour', name: '面粉', cat: 'A', base: 12, vol: 0.18 },
+  { id: 'egg', name: '鸡蛋', cat: 'A', base: 8, vol: 0.24 },
+  { id: 'pork', name: '猪肉', cat: 'A', base: 16, vol: 0.28 },
+  { id: 'gas', name: '煤气罐', cat: 'A', base: 60, vol: 0.2 },
+  { id: 'box', name: '打包盒', cat: 'A', base: 2, vol: 0.12 },
+  // B 档 · 民生妖货（2010 年「蒜你狠」那批被炒上天的东西）
   { id: 'garlic', name: '大蒜', cat: 'B', base: 6, vol: 0.7 },
   { id: 'ginger', name: '生姜', cat: 'B', base: 5, vol: 0.65 },
   { id: 'mungbean', name: '绿豆', cat: 'B', base: 4, vol: 0.6 },
   { id: 'sugar', name: '白糖', cat: 'B', base: 6, vol: 0.4 },
   { id: 'iphone', name: 'iPhone4', cat: 'B', base: 400, vol: 0.45 },
+  { id: 'apple', name: '苹果', cat: 'B', base: 8, vol: 0.5 },
+  { id: 'salt', name: '食盐', cat: 'B', base: 3, vol: 0.65 },
+  { id: 'banlan', name: '板蓝根', cat: 'B', base: 12, vol: 0.7 },
+  { id: 'coal', name: '煤炭', cat: 'B', base: 35, vol: 0.4 },
+  { id: 'rare', name: '稀土', cat: 'B', base: 90, vol: 0.6 },
+  { id: 'maca', name: '玛咖', cat: 'B', base: 40, vol: 0.75 },
+  { id: 'dog', name: '藏獒', cat: 'B', base: 500, vol: 0.5 },
+  { id: 'puer', name: '普洱茶', cat: 'B', base: 80, vol: 0.55, unlockDay: 12 },
+  // C 档 · 收藏硬货（大宗与旧物，波动小、单价高）
   { id: 'soybean', name: '大豆', cat: 'C', base: 4, vol: 0.22 },
   { id: 'cotton', name: '棉花', cat: 'C', base: 15, vol: 0.38 },
   { id: 'corn', name: '玉米', cat: 'C', base: 3, vol: 0.14 },
-  { id: 'steel', name: '螺纹钢', cat: 'C', base: 25, vol: 0.26 },
-  { id: 'rubber', name: '橡胶', cat: 'C', base: 30, vol: 0.33 },
-  { id: 'copper', name: '电解铜', cat: 'C', base: 70, vol: 0.28 },
-  { id: 'crude', name: '原油', cat: 'C', base: 90, vol: 0.35 },
-  { id: 'gold', name: '黄金', cat: 'C', base: 280, vol: 0.24 },
-  { id: 'silver', name: '白银', cat: 'C', base: 55, vol: 0.55, unlockDay: 25 }
+  { id: 'steel', name: '小人书', cat: 'C', base: 25, vol: 0.26 },
+  { id: 'rubber', name: '老邮票', cat: 'C', base: 30, vol: 0.33 },
+  { id: 'copper', name: '铜火锅', cat: 'C', base: 70, vol: 0.28 },
+  { id: 'crude', name: '洋酒', cat: 'C', base: 90, vol: 0.35 },
+  { id: 'gold', name: '金饰', cat: 'C', base: 280, vol: 0.24 },
+  { id: 'silver', name: '纪念币', cat: 'C', base: 55, vol: 0.55, unlockDay: 25 },
+  { id: 'walnut', name: '文玩核桃', cat: 'C', base: 60, vol: 0.45, unlockDay: 14 },
+  { id: 'zisha', name: '紫砂壶', cat: 'C', base: 200, vol: 0.35, unlockDay: 14 },
+  { id: 'psp', name: 'PSP', cat: 'C', base: 250, vol: 0.4, unlockDay: 16 },
+  { id: 'huali', name: '黄花梨', cat: 'C', base: 800, vol: 0.4, unlockDay: 18 },
+  { id: 'brickphone', name: '大哥大', cat: 'C', base: 300, vol: 0.3, unlockDay: 18 },
+  { id: 'pps', name: '小灵通', cat: 'C', base: 80, vol: 0.35, unlockDay: 20 },
+  { id: 'rmb4', name: '第四套人民币', cat: 'C', base: 120, vol: 0.3, unlockDay: 22 }
 ]
 
 // 新闻事件池（30 条 · 五类；rumor=真假待判，alwaysTrue=历史彩蛋必真）
@@ -468,34 +675,62 @@ const NEWS_TYPES = { w: '天气', s: '供需', p: '政策', r: '谣言', n: '轶
 const NEWS_POOL = [
   { id: 'w1', t: '暴雨连绵半个月，棉花减产', fx: { cotton: 0.5 } },
   { id: 'w2', t: '东北霜冻提前，大豆减产', fx: { soybean: 0.3 } },
-  { id: 'w3', t: '台风过境港口，油运中断', fx: { crude: 0.25, rubber: 0.15 } },
+  { id: 'w3', t: '台风过境，快递停了三天', fx: { crude: 0.25, rubber: 0.15 } },
   { id: 'w4', t: '南方大旱，绿豆减产', fx: { mungbean: 0.5 } },
   { id: 'w5', t: '风调雨顺大丰收，粮价回落', fx: { soybean: -0.3, corn: -0.25 } },
+  { id: 'w10', t: '国际油价连涨，食用油跟涨', fx: { oil: 0.25 } },
+  { id: 's19', t: '夜市改造传闻，三轮车成了抢手货', fx: { tricycle: 0.4 } },
   { id: 'w6', t: '棉铃虫灾害，减产恐慌', fx: { cotton: 0.35 } },
   { id: 'w7', t: '连晴，生姜晾晒顺利', fx: { ginger: -0.2 } },
   { id: 's1', t: '淀粉厂订单激增——夜宵大军崛起', fx: { starch: 0.4 } },
   { id: 's2', t: '烧烤季开始', fx: { cumin: 0.4, chili: 0.25 } },
   { id: 's3', t: '高校开学季，学生党夜宵潮', fx: { skewer: 0.15 } },
-  { id: 's4', t: '代工厂产能爆炸，钢价崩了', fx: { steel: -0.28 } },
-  { id: 's5', t: '汽车销量疯长，轮胎厂抢料', fx: { rubber: 0.3 } },
-  { id: 's6', t: '电网大建设，铜需求旺', fx: { copper: 0.26 } },
-  { id: 's7', t: '炼厂集中检修', fx: { crude: 0.22 } },
-  { id: 's8', t: '金店抢购潮，大妈们入场', fx: { gold: 0.2 } },
+  { id: 's4', t: '旧书摊大甩卖，小人书跌了', fx: { steel: -0.28 } },
+  { id: 's5', t: '邮市行情启动，老邮票被扫货', fx: { rubber: 0.3 } },
+  { id: 's6', t: '火锅季来了，铜火锅抢手', fx: { copper: 0.26 } },
+  { id: 's7', t: '洋酒到货慢，货源紧张', fx: { crude: 0.22 } },
+  { id: 's8', t: '金价新闻上头条，大妈们扫金饰', fx: { gold: 0.2 } },
   { id: 's9', t: '新糖厂投产', fx: { sugar: -0.25 } },
   { id: 'p1', t: '国家上调收购价，政策托底', fx: { soybean: 0.2, corn: 0.2 } },
   { id: 'p2', t: '出口关税调整，大蒜砸在国内', fx: { garlic: -0.3 } },
   { id: 'p3', t: '央行收紧银根，市场缺钱', fx: {}, crash: true },
-  { id: 'p4', t: '基建新闻刷屏', fx: { steel: 0.25, copper: 0.18 } },
-  { id: 'p5', t: '限电限产令', fx: { copper: 0.2, steel: 0.15 } },
+  { id: 'p4', t: '春晚带火怀旧收藏风', fx: { steel: 0.25, copper: 0.18 } },
+  { id: 'p5', t: '怀旧收藏热持续升温', fx: { copper: 0.2, steel: 0.15 } },
   { id: 'p6', t: '收储消息，国家队进场', fx: { cotton: 0.3 } },
   { id: 'r1', t: '「棉花明年要涨到天上去！」', fx: { cotton: 0.4 }, rumor: true },
-  { id: 'r2', t: '「仓库哥要囤铜，跟不跟？」', fx: { copper: 0.3 }, rumor: true },
+  { id: 'r2', t: '「仓库哥囤了一批铜火锅，跟不跟？」', fx: { copper: 0.3 }, rumor: true },
   { id: 'r3', t: '「三婶说菜贩子都在抢蒜」', fx: { garlic: 0.5 }, rumor: true },
   { id: 'r4', t: '「绿豆治百病，养生专家说的」', fx: { mungbean: 0.7 }, rumor: true, alwaysTrue: true },
   { id: 'r5', t: '「高速堵了三天，货进不来」', fx: { cumin: 0.2, chili: 0.2 }, rumor: true },
   { id: 'n1', t: '城管大检查预告', fx: { starch: -0.1, chili: -0.1, cumin: -0.1 } },
   { id: 'n2', t: '夜市上了本地晚报，全城围观', fx: { starch: 0.15, chili: 0.15, cumin: 0.15 } },
-  { id: 'n3', t: 'iPhone4 加价风潮，黄牛狂欢', fx: { iphone: 0.45 } }
+  { id: 'n3', t: 'iPhone4 加价风潮，黄牛狂欢', fx: { iphone: 0.45 } },
+  // —— A 档生意链：和你的摊位成本/客流直接相关 ——
+  { id: 'w8', t: '小麦产区连绵阴雨，面粉涨价', fx: { flour: 0.3 } },
+  { id: 'w9', t: '蛋鸡闹病，鸡蛋供应吃紧', fx: { egg: 0.35 } },
+  { id: 's10', t: '猪肉进入旺季，批发价连涨', fx: { pork: 0.35 } },
+  { id: 's11', t: '煤气罐统一调价，摊主们骂街', fx: { gas: 0.25 } },
+  { id: 's12', t: '一次性餐具新规，打包盒紧俏', fx: { box: 0.3 } },
+  { id: 'r6', t: '「听说面粉要断货，赶紧囤！」', fx: { flour: 0.4 }, rumor: true },
+  // —— B 档妖货：2010 那批「你狠/你玩」 ——
+  { id: 's13', t: '苹果减产，超市水果区排长队', fx: { apple: 0.35 } },
+  { id: 'p7', t: '抢盐风潮：听说碘盐能防辐射', fx: { salt: 0.6 } },
+  { id: 'r7', t: '「板蓝根要断货，一包难求！」', fx: { banlan: 0.6 }, rumor: true },
+  { id: 's14', t: '冬储煤告急，煤价蹭蹭涨', fx: { coal: 0.35 } },
+  { id: 'p8', t: '稀土出口收紧，价格翻倍', fx: { rare: 0.5 } },
+  { id: 'r8', t: '「玛咖是神药，微商都在抢！」', fx: { maca: 0.8 }, rumor: true },
+  { id: 'n4', t: '藏獒炒作泡沫破灭，价格腰斩', fx: { dog: -0.5 } },
+  { id: 's15', t: '普洱茶又被炒起来了，一饼上万', fx: { puer: 0.45 } },
+  // —— C 档收藏：旧物与硬通货 ——
+  { id: 's16', t: '文玩核桃盘出天价，一对换摩托', fx: { walnut: 0.4 } },
+  { id: 'n5', t: '紫砂壶大师封窑，存世的都涨了', fx: { zisha: 0.3 } },
+  { id: 'n6', t: 'PSP 停产成绝版，学生党疯抢', fx: { psp: 0.35 } },
+  { id: 's17', t: '海南黄花梨濒危，木料有价无市', fx: { huali: 0.45 } },
+  { id: 'n7', t: '大哥大拍卖出天价，怀旧风起', fx: { brickphone: 0.35 } },
+  { id: 's18', t: '小灵通退网，收藏党开始扫货', fx: { pps: 0.3 } },
+  { id: 'p9', t: '第四套人民币停止流通，藏家进场', fx: { rmb4: 0.35 } },
+  { id: 's20', t: '限量纪念币发行，钱币市场沸腾', fx: { silver: 0.4 } },
+  { id: 'r9', t: '「铜火锅要暴涨，内部消息！」', fx: { copper: 0.55 }, rumor: true }
 ]
 
 function goodById(id) { return GOODS.find(g => g.id === id) }
@@ -515,7 +750,8 @@ function totalShares() {
 
 // 炒货份数上限 = 仓库上限 × 3（与香肠仓共用升级，钱一个池容量一个池）
 function goodsCap() {
-  return stockCap() * 3
+  // 炒货仓位由商店「暗盘仓位」升级驱动（不再跟随仓库）
+  return [30, 60, 120, 240][state.upgrades.goods] || 30
 }
 
 function holdingsValue() {
@@ -561,7 +797,7 @@ function buyGood(id, n) {
   return { ok: true, cost, fee, total, qty: m.holdings[id] }
 }
 
-// 卖 n 份：免税；盈利 ≥50% 返回 bigWin=true（涨停演出用）
+// 卖 n 份：免税；盈利 ≥50% 返回 bigWin=true（大赚演出用）
 function sellGood(id, n) {
   const g = goodById(id)
   const price = state.market.prices[id]
@@ -574,6 +810,7 @@ function sellGood(id, n) {
   const pnl = Math.round((price - avg) * n * 100) / 100
   const pct = avg > 0 ? (price - avg) / avg : 0
   state.money = Math.round((state.money + proceeds) * 100) / 100
+  creditHot(proceeds) // 快钱：暗盘卖出所得记入来源账本
   const m = state.market
   m.holdings[id] = have - n
   if (m.holdings[id] === 0) { delete m.holdings[id]; delete m.avg[id] }
@@ -594,6 +831,7 @@ function liquidateAll() {
   sum = Math.round(sum * 100) / 100
   if (sum > 0) {
     state.money = Math.round((state.money + sum) * 100) / 100
+    creditHot(sum) // 强平变现也是快钱
     state.market.holdings = {}
     state.market.avg = {}
     save()
@@ -612,20 +850,28 @@ function isBankrupt() {
   return state.money + sum < effectiveCost()
 }
 
-// 买老刘情报：50 元/条，预测明日某商品涨跌，70% 真
+// 买老刘情报：基准 50 元/条，预测明日某商品涨跌。心魔高时老刘把你当一路货 —— 涨价且更容易给假情报
+// 定价：heat 0-1 → 50；2 → 40（「觉得你还有救」）；≥3 → 70（「跟我一路货，宰你没商量」）[PLACEHOLDER]
+function tipPrice() {
+  const heat = state.ledger.heat || 0
+  return heat >= 3 ? 70 : heat >= 2 ? 40 : 50
+}
 function buyTip() {
-  if (state.money < 50) return { ok: false, msg: '情报费 50 元，先攒攒' }
+  const price = tipPrice()
+  if (state.money < price) return { ok: false, msg: '情报费 ' + price + ' 元，先攒攒' }
   const pool = visibleGoods().filter(g => g.vol >= 0.2) // 妖货和活跃品种才有情报价值
   const g = pool[Math.floor(Math.random() * pool.length)]
-  state.money -= 50
+  state.money -= price
+  const heat = state.ledger.heat || 0
+  const truthChance = heat >= 3 ? 0.5 : heat >= 2 ? 0.65 : 0.7 // 心魔高 → 假情报概率升 [PLACEHOLDER]
   state.market.tip = {
     goodId: g.id,
     dir: Math.random() < 0.5 ? 1 : -1,
-    truth: Math.random() < 0.7,   // 这条情报是不是真的
+    truth: Math.random() < truthChance,
     used: false
   }
   save()
-  return { ok: true, tip: state.market.tip }
+  return { ok: true, tip: state.market.tip, price }
 }
 
 // ---------- 晨间结算（日切点：利息 → 行情 → 新闻 → 还款） ----------
@@ -776,7 +1022,7 @@ function skipStallDay() {
   return morningTick()
 }
 
-// 暗盘是否已解锁：只有接受了老刘的邀请才开（默认关闭，期货由老刘开启）
+// 暗盘是否已解锁：只有接受了老刘的邀请才开（默认关闭，暗盘由老刘开启）
 function marketUnlocked() {
   return !!state.market.accepted
 }
@@ -790,9 +1036,11 @@ function shouldDebtCall() {
 
 // 催款电话里砸锅卖铁还款：先强制平仓自救，再还当期
 // 成功返回该期剧情对象；实在还不上返回 null（调用方走破产重生）
-function payDebtCall() {
-  if (state.money < debtStatus().dueAmt) liquidateAll()
-  const t = payDebtTier()
+function payDebtCall(source) {
+  const opt = repayOption(source)
+  if (!opt) return null
+  if (state.money < opt.pay) liquidateAll() // 钱不够先平仓自救（变现记入快钱池）
+  const t = payDebtTier(source)
   if (!t) return null
   state.debt.callDay = state.day // 还清当天不再来电话
   save()
@@ -851,12 +1099,21 @@ const ACHIEVEMENTS = [
   { id: 'a7', name: '记忆完整', desc: '解锁全部剧情碎片', check: s => s.unlockedStories.length >= STORIES.length },
   { id: 'a8', name: '爆辣赌徒', desc: '让顾客挑战爆辣成功（赔钱赚名声）', check: s => s.challengeWins >= 1 },
   { id: 'a9', name: '无债一身轻', desc: '还清全部前世债务', check: s => s.debt && s.debt.paid >= DEBT_TOTAL },
-  { id: 'a10', name: '第一次涨停', desc: '暗盘单笔盈利超过 50% 卖出', check: s => s.market && s.market.bigWins >= 1 },
-  { id: 'a11', name: '暗盘赢家', desc: '炒货净赚 500 元以上', check: s => s.market && s.market.earnedTotal - s.market.investedTotal >= 500 }
+  { id: 'a10', name: '一夜暴富', desc: '暗盘单笔盈利超过 50% 卖出', check: s => s.market && s.market.bigWins >= 1 },
+  { id: 'a11', name: '暗盘赢家', desc: '炒货净赚 500 元以上', check: s => s.market && s.market.earnedTotal - s.market.investedTotal >= 500 },
+  // ---------- 暗盘成就 ----------
+  { id: 'a12', name: '暗盘初体验', desc: '接受老刘的邀请，第一次买入炒货', check: s => s.market && s.market.investedTotal > 0 },
+  { id: 'a13', name: '全家当押上', desc: '炒货仓位买满', check: s => s.market && totalShares() >= goodsCap() && goodsCap() > 0 },
+  { id: 'a14', name: '大手笔', desc: '暗盘累计投入 1000 元以上', check: s => s.market && s.market.investedTotal >= 1000 },
+  { id: 'a15', name: '暗盘常客', desc: '炒货累计卖出 2000 元以上', check: s => s.market && s.market.earnedTotal >= 2000 },
+  { id: 'a16', name: '行情先知', desc: '单笔大赚演出触发 3 次', check: s => s.market && s.market.bigWins >= 3 },
+  { id: 'a17', name: '老刘的座上宾', desc: '连续两天被假消息坑过，依然来了后屋', check: s => s.market && s.market.trapped >= 2 },
+  { id: 'a18', name: '交学费不心疼', desc: '暗盘累计亏 300 元还没收手', check: s => s.market && s.market.earnedTotal - s.market.investedTotal <= -300 }
 ]
 
 module.exports = {
   state, loadSave, save, resetSave,
+  SKIN_PRICES, addMergeCoins, spendMergeCoins, buySkin,
   sausagePrice, pricePatienceFactor, patienceMult,
   zoneWidth, bulletBonus, burnGrace,
   stockCap, specialSpawnRate, marinadeMult,
@@ -864,14 +1121,15 @@ module.exports = {
   SEASONINGS, buySeasoning,
   SPECIALS, buySpecial,
   CUSTOMERS, customerUnlocked, checkUnlocks,
-  STORIES, checkStories,
+  STORIES, checkStories, markStoryFlag,
   EVENTS, applyEventEffect, pickEvent,
   qualityMult, effectiveCost, buySausages,
-  DEBT_TOTAL, DEBT_TIERS, payDebtTier, nightGoal,
+  DEBT_TOTAL, DEBT_TIERS, payDebtTier, repayOption, nightGoal, endingBranch,
+  creditSweat, creditHot, addHeat,
   shouldDebtCall, payDebtCall, stallDebtCall,
   GOODS, NEWS_POOL, NEWS_TYPES, goodById, visibleGoods,
   marketPrices, totalShares, holdingsValue, floatingPL,
-  buyGood, sellGood, liquidateAll, isBankrupt, buyTip,
+  buyGood, sellGood, liquidateAll, isBankrupt, buyTip, tipPrice,
   morningTick, skipStallDay, marketUnlocked, debtStatus, goodsCap,
   ACHIEVEMENTS
 }

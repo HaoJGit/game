@@ -5,33 +5,32 @@
 const SM = require('../scene.js')
 const store = require('../store.js')
 
+// 乙 · 只删不加：每屏压到两行，删掉重复讲债与主题宣言，问句挪到屏末。
+// 保留两处必要骨架：屏一「网贷翻本 1 万赔光」的欠债因果；屏二「从不加辣的人」为第 6 天埋伏笔。
+// 注：开屏不放「钱生钱，才是本事」，这句话只由第一晚老刘当面说出。
 const SCREENS = [
   {
-    img: 'images/prologue1.jpg',
-    title: '爆仓之夜 · 2024',
+    img: 'images/prologue1_new.jpg',
+    title: '第 33 条',
     lines: [
-      '2024 年 12 月，螺纹钢，爆仓。',
-      '1 万本金，外加借来的钱，一夜归零。',
-      '手机上，是第三十三条催收短信。'
+      '第 33 条催收：借网贷翻本的 1 万，赔光了。',
+      '卷帘门贴了「转让」。'
     ]
   },
   {
     img: 'images/prologue2.jpg',
-    title: '天台 · 风',
+    title: '风里的烤肠味',
     lines: [
-      '债主堵上门的那天，你在天台上吹了一晚的风。',
-      '风里全是烤肠味——楼下夜市，人人都在为了几块钱吆喝。',
-      '你忽然想：2010 年的我，在干嘛？'
+      '天台吹了一夜风。楼下为几块钱吆喝。',
+      '从不加辣的人没再来。2010 年的我，在干嘛？'
     ]
   },
   {
     img: 'images/prologue3.jpg',
-    title: '重生 · 2010',
+    title: '2010 · 旧三轮',
     lines: [
-      '再睁眼，是 2010 年的出租屋。',
-      '门口停着舅公淘汰的旧三轮，车斗里有半箱没卖完的淀粉肠。',
-      '这一世不玩什么行情——就支起摊子，踏踏实实卖淀粉肠。',
-      '这一世，把欠下去的，一根肠一根肠地还回来。'
+      '再睁眼，2010 年。舅公的三轮，半箱肠。',
+      '这一回，你打算怎么活？'
     ]
   }
 ]
@@ -83,17 +82,29 @@ const scene = {
 
     // 标题
     ui_textTitle(ctx, w, s.title)
-    // 字幕
+    // 字幕：按可用宽度自动折行（长句不溢出屏幕；行数变多时向上扩展，不碰底部提示与页码）
+    ctx.font = '14px sans-serif'
+    ctx.textAlign = 'left'
+    ctx.fillStyle = 'rgba(240,234,220,0.95)'
+    const textX = Math.round(w * 0.08)
+    const maxW = w - textX * 2
+    const wrapped = []
+    for (const raw of s.lines) {
+      let cur = ''
+      for (const ch of raw) {
+        if (cur && ctx.measureText(cur + ch).width > maxW) {
+          wrapped.push(cur)
+          cur = ch
+        } else {
+          cur += ch
+        }
+      }
+      if (cur) wrapped.push(cur)
+    }
     const lineH = 26
-    const blockH = s.lines.length * lineH
-    s.lines.forEach((ln, i) => {
-      ctx.font = '14px sans-serif'
-      ctx.textAlign = 'left'
-      ctx.fillStyle = 'rgba(240,234,220,0.95)'
-      ctx.shadowColor = '#000'
-      ctx.shadowBlur = 6
-      ctx.fillText(ln, Math.round(w * 0.08), h - 96 - blockH + i * lineH)
-      ctx.shadowBlur = 0
+    const blockH = wrapped.length * lineH
+    wrapped.forEach((ln, i) => {
+      ctx.fillText(ln, textX, h - 96 - blockH + i * lineH)
     })
 
     // 轻点继续（呼吸）
@@ -143,10 +154,7 @@ function ui_textTitle(ctx, w, title) {
   ctx.font = 'bold 20px sans-serif'
   ctx.textAlign = 'center'
   ctx.fillStyle = '#ffd97a'
-  ctx.shadowColor = '#000'
-  ctx.shadowBlur = 8
   ctx.fillText(title, w / 2, 52)
-  ctx.shadowBlur = 0
   ctx.strokeStyle = 'rgba(255,217,122,0.4)'
   ctx.beginPath()
   ctx.moveTo(w / 2 - 60, 66)
@@ -159,8 +167,13 @@ function ui_button(ctx, x, y, w, h, label) {
   ctx.fillStyle = 'rgba(0,0,0,0.45)'
   ctx.strokeStyle = 'rgba(255,255,255,0.3)'
   ctx.beginPath()
-  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r)
-  else ctx.rect(x, y, w, h)
+  // 不用原生 ctx.roundRect：部分基础库实现签名异常（报 "1 argument required"），统一 arcTo 手绘
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y, x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r)
+  ctx.arcTo(x, y, x + w, y, r)
+  ctx.closePath()
   ctx.fill()
   ctx.stroke()
   ctx.font = '12px sans-serif'

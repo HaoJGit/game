@@ -37,9 +37,12 @@ const scene = {
   L: null,
   press: null,
   sel: null,        // 选中的商品 id（行内展开交易按钮）
+  catFilter: 'ALL', // 行情分类筛选：ALL / A / B / C（40 种分档，避免长列表找不到货）
+  holdOpen: false,  // 持仓明细展开开关
   modal: null,      // 仅用于破产/死线/逾期重置（阻塞型）
+  newsPopup: null,  // 每日新闻弹窗（进入暗盘必弹，点按钮/遮罩关闭）
   report: null,     // 晨报卡片数据（可点关闭）
-  banner: null,     // 涨停演出
+  banner: null,     // 大赚演出
   particles: [],
   msg: null,
   guide: null,
@@ -55,13 +58,27 @@ const scene = {
     if (!res.reset) store.state.market.resetPending = null
     this.sc.off = 0
     this.sel = null
+    this.catFilter = 'ALL' // 每次进入默认看全部，保证新手指引能定位到大豆/淀粉
+    this.holdOpen = true // 持仓明细默认展开
     this.modal = null
     this.banner = null
     this.particles = []
     this.msg = null
     this.guide = !store.state.guides.exchange ? { idx: 0 } : null
+    // 每日新闻弹窗：有新手引导时不弹（等引导结束再弹）；无引导时当天首次进入弹
+    this.newsPopup = null
+    this.maybeShowNews()
     audio.setBgmScene('trade') // 紧张交易 BGM
     store.save()
+  },
+
+  // 当天首次进入（且无引导、无阻塞弹窗）才弹新闻，弹出即标记，同一天不再重复
+  maybeShowNews() {
+    if (this.guide || this.pendingReset || this.modal) return
+    const day = store.state.day
+    if (store.state.market.newsPopupDay === day) return
+    this.newsPopup = { day, news: (store.state.market.news || []).slice(), L: null }
+    store.state.market.newsPopupDay = day
   },
   update(dt) {
     this.tick(dt || 0.016)
@@ -88,24 +105,24 @@ const scene = {
     const self = this
     return [
       {
-        text: '行情板：每天几条消息，红涨绿跌。老刘的话不一定真——感叹号越多越假，听一半就行。',
+        text: '① 欢迎来到暗盘交易所（凌晨 0-6 点营业）。先看「今晨行情板」：红涨绿跌。老刘的话听一半——感叹号越多越假。',
         rect() { const r = self.L && self.L.gNews; return r && { x: r.x, y: r.y, w: r.w, h: r.h, content: true } }
       },
       {
-        text: '点一行商品，行内就能买：先从便宜稳当的练手。',
+        text: '② 点任意一行商品，行内直接展开「买 1 份 / 买 10 份 / 全卖」三个按钮，不用二次确认。',
         rect() { const r = self.L && (self.L.rows['starch'] || self.L.gFirstRow); return r && { x: r.x, y: r.y, w: r.w, h: r.h, content: true } }
       },
       {
-        text: '买一手试试：不用动手，老刘直接帮你按了「买入 1 份大豆」——茶水费他出，这单算请你的。',
+        text: '③ 看上面这行大豆——老刘已经替你按了「买入 1 份」，连茶水费都是他出，这单算请客。',
         rect() { const r = self.L && (self.L.rows['soybean'] || self.L.gFirstRow); return r && { x: r.x, y: r.y, w: r.w, h: r.h, content: true } },
         auto: 'buy'
       },
       {
-        text: '买入后行上会多一个「持 N 份」，顶部看总市值和浮动盈亏——明早开盘见分晓。',
+        text: '④ 「我的持仓」实时显示你买的货：数量、市值、浮动盈亏。点一下展开明细，行尾可一键「全卖」及时收手。',
         rect() { const r = self.L && self.L.gHold; return r && { x: r.x, y: r.y, w: r.w, h: r.h, content: true } }
       },
       {
-        text: '行情看完就点「今晚出摊」：还债还得靠卖肠，暗盘只是助推器。',
+        text: '⑤ 看完行情就点右下角「今晚出摊」。记住：还债靠卖肠，暗盘只是助攻——仓位别超过睡觉钱。',
         rect() { return self.L && self.L.gDepart }
       }
     ]
@@ -113,6 +130,7 @@ const scene = {
   finishGuide() {
     this.guide = null
     store.state.guides.exchange = true
+    this.maybeShowNews() // 引导结束后，当天若还没弹过新闻就弹
     store.save()
   },
 
@@ -133,7 +151,15 @@ const scene = {
     if (r.ok) {
       vibrate('light')
       audio.play('cash')
-      this.msg = { text: '买入 ' + n + ' 份「' + g.name + '」', color: '#ffd97a', life: 1.8 }
+      // 老刘请客：第一次买大豆，第一份免单（含茶水费他出）
+      if (id === 'soybean' && !store.state.market.liuTreated) {
+        store.state.market.liuTreated = true
+        const treat = Math.round((store.state.market.prices[id] || g.base) * 1.015 * 100) / 100
+        store.state.money = Math.round((store.state.money + Math.min(treat, r.total)) * 100) / 100
+        this.msg = { text: '老刘请客：第一份大豆他买单！', color: '#ffd97a', life: 2.2 }
+      } else {
+        this.msg = { text: '买入 ' + n + ' 份「' + g.name + '」', color: '#ffd97a', life: 1.8 }
+      }
       store.checkUnlocks()
       store.save()
     } else {
@@ -163,17 +189,89 @@ const scene = {
     }
   },
 
+  // ---------- 每日新闻弹窗（进入暗盘必弹，醒目 + 可点遮罩/按钮关闭） ----------
+  drawNewsPopup(ctx, w, h) {
+    const p = this.newsPopup
+    const news = p.news
+    const pad = Math.round(w * 0.05)
+    const bw = w - pad * 2
+    const innerW = bw - 36
+
+    // 先把每条新闻折好行，算出卡片高度
+    const cards = []
+    for (const n of news) {
+      const lines = ui.wrapLines(ctx, n.t, innerW - 20, 13)
+      const tag = n.rumor ? '传闻 · 真假难辨' : (n.type || '消息')
+      const ch = 10 + 16 + lines.length * 19 + 10
+      cards.push({ n, lines, tag, h: ch })
+    }
+    if (!cards.length) cards.push({ n: null, lines: ['今晨没有消息，各行小幅晃动。'], tag: '今  晨', h: 10 + 16 + 19 + 10 })
+
+    const titleH = 62
+    const footH = 74
+    const gap = 8
+    let bh = titleH + 10
+    for (const c of cards) bh += c.h + gap
+    bh += footH - gap
+    bh = Math.min(bh, h - 40)
+    const bx = pad, by = (h - bh) / 2
+
+    // 遮罩
+    ctx.fillStyle = 'rgba(0,0,0,0.78)'
+    ctx.fillRect(0, 0, w, h)
+    // 卡片
+    ui.fillRR(ctx, bx, by, bw, bh, 16, '#161d17')
+    ui.strokeRR(ctx, bx, by, bw, bh, 16, 'rgba(255,201,60,0.7)', 2)
+    ctx.fillStyle = 'rgba(255,201,60,0.85)'
+    ctx.fillRect(bx + 18, by, bw - 36, 2)
+
+    // 标题
+    ui.text(ctx, '今 晨 行 情', w / 2, by + 26, { size: 19, weight: 'bold', color: '#ffd97a', align: 'center' })
+    ui.text(ctx, '第 ' + p.day + ' 天 · 老刘的话，听一半', w / 2, by + 46, {
+      size: 11, color: 'rgba(220,210,190,0.7)', align: 'center'
+    })
+
+    let cy = by + titleH + 4
+    for (const c of cards) {
+      const rumor = c.n && c.n.rumor
+      // 卡纸底：传闻用暖红，普通消息用浅金
+      ui.fillRR(ctx, bx + 18, cy, innerW, c.h, 10,
+        rumor ? 'rgba(180,70,60,0.18)' : 'rgba(255,255,255,0.05)')
+      ui.strokeRR(ctx, bx + 18, cy, innerW, c.h, 10,
+        rumor ? 'rgba(255,138,128,0.4)' : 'rgba(255,255,255,0.1)', 1)
+      // 类型标签
+      ui.text(ctx, c.tag, bx + 30, cy + 15, {
+        size: 10, weight: 'bold', color: rumor ? '#ff9a8a' : '#c9bfa9'
+      })
+      // 正文
+      c.lines.forEach((ln, i) => {
+        ui.text(ctx, ln, bx + 30, cy + 34 + i * 19, { size: 13, color: '#f0e6d0' })
+      })
+      cy += c.h + gap
+    }
+
+    // 底部按钮
+    const fbY = by + bh - 58
+    const btnW = bw - 36
+    p.L = { box: { x: bx, y: by, w: bw, h: bh }, btn: ui.button(ctx, bx + 18, fbY, btnW, 40,
+      '知道了 · 去看行情', { bg: '#b8860b', border: '#ffd97a', color: '#fff', size: 15, radius: 12 }) }
+  },
+
   // ---------- 渲染 ----------
   // 顶栏：实底背景 + 标题 + 余额/还款 chips（在滚动内容之后绘制，绝不透底重叠）
   drawTopbar(ctx, w, h, pad, L) {
-    ctx.fillStyle = '#0b1712'
+    // 顶栏：暖金渐变底 + 上下金线（比纯色更有质感）
+    const tg = ctx.createLinearGradient(0, 0, 0, 94)
+    tg.addColorStop(0, '#1a2e22')
+    tg.addColorStop(1, '#0b1712')
+    ctx.fillStyle = tg
     ctx.fillRect(0, 0, w, 94)
     ctx.fillStyle = 'rgba(255,201,60,0.5)'
     ctx.fillRect(0, 0, w, 2)
     ctx.strokeStyle = 'rgba(255,201,60,0.25)'
     ctx.beginPath(); ctx.moveTo(pad, 92); ctx.lineTo(w - pad, 92); ctx.stroke()
 
-    ui.text(ctx, '暗  盘', w / 2, 26, { size: 21, weight: 'bold', color: '#ffd97a', align: 'center', shadow: '#000', shadowDy: 2 })
+    ui.text(ctx, '暗  盘', w / 2, 26, { size: 21, weight: 'bold', color: '#ffd97a', align: 'center' })
     ui.text(ctx, '老刘的炸串摊 · 后屋交易时段', w / 2, 46, { size: 10, color: 'rgba(220,210,190,0.55)', align: 'center' })
     L.btns.help = ui.button(ctx, w - pad - 44, 14, 44, 26, '? 帮助', {
       bg: 'rgba(255,255,255,0.06)', border: 'rgba(255,201,60,0.35)', color: '#ffd97a', size: 12, radius: 8
@@ -205,7 +303,7 @@ const scene = {
     const G = SM.G
     const w = G.W, h = G.H
     const pad = Math.round(w * 0.05)
-    const L = this.L = { btns: {}, rows: {} }
+    const L = this.L = { btns: {}, rows: {}, rowsHold: {} }
 
     // 毛毡底
     const gr = ctx.createLinearGradient(0, 0, 0, h)
@@ -248,14 +346,14 @@ const scene = {
       y += ch + 10
     }
 
-    // 2) 行情板（紧凑）
+    // 2) 行情板（紧凑；文字全部垂直居中）
     const newsY0 = y
-    ui.text(ctx, '— 今晨行情板 —', w / 2, y + 8, { size: 12, weight: 'bold', color: '#c9bfa9', align: 'center' })
+    ui.text(ctx, '— 今晨行情板 —', w / 2, y + 9, { size: 12, weight: 'bold', color: '#c9bfa9', align: 'center', baseline: 'middle' })
     y += 26
     const news = store.state.market.news
     if (!news.length) {
-      ui.text(ctx, '今晨没有消息，各品种小幅晃动', w / 2, y + 8, {
-        size: 12, color: 'rgba(220,210,190,0.55)', align: 'center'
+      ui.text(ctx, '今晨没有消息，各品种小幅晃动', w / 2, y + 13, {
+        size: 12, color: 'rgba(220,210,190,0.55)', align: 'center', baseline: 'middle'
       })
       y += 26
     } else {
@@ -268,7 +366,7 @@ const scene = {
         ctx.arc(pad + 14, y + ch / 2, 3.5, 0, Math.PI * 2)
         ctx.fill()
         lines.forEach((ln, i) => {
-          ui.text(ctx, ln, pad + 26, y + 10 + i * 18, { size: 12, color: '#e8dfcf' })
+          ui.text(ctx, ln, pad + 26, y + 17 + i * 18, { size: 12, color: '#e8dfcf', baseline: 'middle' })
         })
         y += ch + 6
       }
@@ -287,20 +385,26 @@ const scene = {
       })
       y += 42
     } else {
-      L.btns.tip = ui.button(ctx, pad, y, w - pad * 2, 36, '向老刘买情报 ¥50（明天方向，七成真）', {
-        bg: 'rgba(255,201,60,0.08)', border: 'rgba(255,201,60,0.35)', color: '#ffe9a8', size: 13, radius: 10
-      })
+      const heat0 = store.state.ledger.heat || 0
+      const tipNote = heat0 >= 3 ? '（他就想看你输）' : heat0 >= 2 ? '（他觉得你还有救）' : '（七成真）'
+      L.btns.tip = ui.button(ctx, pad, y, w - pad * 2, 36,
+        '向老刘买情报 ¥' + store.tipPrice() + tipNote, {
+          bg: 'rgba(255,201,60,0.08)', border: 'rgba(255,201,60,0.35)', color: '#ffe9a8', size: 13, radius: 10
+        })
       y += 44
     }
 
-    // 4) 持仓总览（单行）
+    // 4) 持仓总览（单行，点开看全部持仓 + 快捷全卖，不用去行情列表里翻）
     const hv = store.holdingsValue()
     const pl = store.floatingPL()
     const holdH = 38
+    const holdingsMap = store.state.market.holdings
+    const heldIds = Object.keys(holdingsMap).filter(id => (holdingsMap[id] || 0) > 0 && store.goodById(id))
     L.gHold = { x: pad, y, w: w - pad * 2, h: holdH }
-    ui.fillRR(ctx, pad, y, w - pad * 2, holdH, 10, 'rgba(255,255,255,0.045)')
-    ui.text(ctx, '炒货仓 ' + store.totalShares() + '/' + store.goodsCap() + ' 份', pad + 14, y + holdH / 2, {
-      size: 12, color: '#c9bfa9', baseline: 'middle'
+    ui.fillRR(ctx, pad, y, w - pad * 2, holdH, 10, this.holdOpen ? 'rgba(255,201,60,0.1)' : 'rgba(255,255,255,0.045)')
+    ui.strokeRR(ctx, pad, y, w - pad * 2, holdH, 10, this.holdOpen ? 'rgba(255,201,60,0.55)' : 'rgba(255,255,255,0.08)', 1)
+    ui.text(ctx, '我的持仓 ' + store.totalShares() + '/' + store.goodsCap() + ' 份 ' + (this.holdOpen ? '▾' : '▸'), pad + 14, y + holdH / 2, {
+      size: 12, weight: 'bold', color: this.holdOpen ? '#ffd97a' : '#c9bfa9', baseline: 'middle'
     })
     if (store.totalShares() > 0) {
       ui.text(ctx, '市值 ¥' + hv + ' · 盈亏 ' + (pl >= 0 ? '+' : '') + pl, w - pad - 14, y + holdH / 2, {
@@ -311,14 +415,68 @@ const scene = {
         size: 11, color: 'rgba(220,210,190,0.45)', align: 'right', baseline: 'middle'
       })
     }
-    y += holdH + 10
+    y += holdH + (this.holdOpen ? 6 : 10)
+    // 展开的持仓明细：每个持仓一行（名称/数量/均价/浮盈 + 全卖按钮）
+    if (this.holdOpen) {
+      if (!heldIds.length) {
+        ui.text(ctx, '还没有持仓 · 点下面行情行买入', w / 2, y + 14, {
+          size: 12, color: 'rgba(220,210,190,0.5)', align: 'center', baseline: 'middle'
+        })
+        y += 24
+      } else {
+        for (const id of heldIds) {
+          const g = store.goodById(id)
+          const p = store.state.market.prices[id] || g.base
+          const have = holdingsMap[id]
+          const avg = store.state.market.avg[id]
+          const fl = avg ? Math.round((p - avg) * have * 10) / 10 : 0
+          const rh = 40
+          L.rowsHold[id] = { x: pad, y, w: w - pad * 2, h: rh }
+          ui.fillRR(ctx, pad, y, w - pad * 2, rh, 8, 'rgba(255,255,255,0.05)')
+          ui.text(ctx, g.name, pad + 12, y + 13, { size: 13, weight: 'bold', color: '#e8dfcf' })
+          ui.text(ctx, '持 ' + have + ' 份' + (avg ? ' · 均 ¥' + avg : ''), pad + 12, y + 29, {
+            size: 10, color: 'rgba(220,210,190,0.55)'
+          })
+          ui.text(ctx, '¥' + p + ' · ' + (fl >= 0 ? '+' : '') + fl, w - pad - 88, y + rh / 2, {
+            size: 12, weight: 'bold', color: fl >= 0 ? UP : DOWN, align: 'right', baseline: 'middle'
+          })
+          L.btns['hsell_' + id] = ui.button(ctx, w - pad - 80, y + 4, 72, rh - 8, '全卖', {
+            bg: '#2f7a4a', color: '#fff', size: 12, radius: 9
+          })
+          y += rh + 4
+        }
+        y += 4
+      }
+    }
 
-    // 5) 行情列表（点行展开交易按钮）
+    // 5) 分类筛选 + 行情列表（点行展开交易按钮）
+    // 40 种一次铺开太长，加档位筛选；按钮画在列表之前的滚动内容里
+    const tabs = [
+      { k: 'ALL', label: '全部' },
+      { k: 'A', label: 'A 生意' },
+      { k: 'B', label: 'B 妖货' },
+      { k: 'C', label: 'C 收藏' }
+    ]
+    const tabGap = 6
+    const tabW = (w - pad * 2 - tabGap * 3) / 4
+    ui.text(ctx, '— 行情 · 点一行展开交易 —', w / 2, y + 8, { size: 11, color: '#c9bfa9', align: 'center', baseline: 'middle' })
+    y += 20
+    for (let i = 0; i < tabs.length; i++) {
+      const t = tabs[i]
+      const on = this.catFilter === t.k
+      L.btns['cat_' + t.k] = ui.button(ctx, pad + i * (tabW + tabGap), y, tabW, 30, t.label, {
+        bg: on ? 'rgba(255,201,60,0.18)' : 'rgba(255,255,255,0.05)',
+        border: on ? 'rgba(255,201,60,0.6)' : 'rgba(255,255,255,0.12)',
+        color: on ? '#ffd97a' : '#bfb4a4', size: 12, weight: on ? 'bold' : 'normal', radius: 8
+      })
+    }
+    y += 38
+    const shownCats = this.catFilter === 'ALL' ? ['A', 'B', 'C'] : [this.catFilter]
     let firstRowRect = null
-    for (const cat of ['A', 'B', 'C']) {
+    for (const cat of shownCats) {
       const goods = store.visibleGoods().filter(g => g.cat === cat)
       if (!goods.length) continue
-      ui.text(ctx, CAT_TITLES[cat], pad + 2, y + 8, { size: 11, weight: 'bold', color: '#c9bfa9' })
+      ui.text(ctx, CAT_TITLES[cat] + ' · ' + goods.length + ' 种', pad + 2, y + 8, { size: 11, weight: 'bold', color: '#c9bfa9' })
       y += 20
       for (const g of goods) {
         const p = store.state.market.prices[g.id] || g.base
@@ -328,24 +486,29 @@ const scene = {
         const rh = selected ? 118 : 44
         L.rows[g.id] = { x: pad, y, w: w - pad * 2, h: rh }
         if (!firstRowRect) firstRowRect = L.rows[g.id]
+        // 行卡：左侧分类色条（A蓝/B橙红/C绿）+ 深底圆角
+        const catCol = cat === 'A' ? '#6aa9ff' : cat === 'B' ? '#ff7a5c' : '#3ecf7a'
         ui.fillRR(ctx, pad, y, w - pad * 2, 44, 10,
-          selected ? 'rgba(255,201,60,0.1)' : 'rgba(255,255,255,0.04)')
+          selected ? 'rgba(255,201,60,0.12)' : 'rgba(255,255,255,0.05)')
         ui.strokeRR(ctx, pad, y, w - pad * 2, rh, 10,
-          selected ? 'rgba(255,201,60,0.8)' : 'rgba(255,255,255,0.08)', selected ? 1.5 : 1)
-        ui.text(ctx, g.name, pad + 14, y + 15, { size: 14, weight: 'bold', color: '#e8dfcf' })
+          selected ? 'rgba(255,201,60,0.8)' : 'rgba(255,255,255,0.1)', selected ? 1.5 : 1)
+        ui.fillRR(ctx, pad, y + 8, 3.5, 28, 2, catCol)
+        ui.text(ctx, g.name, pad + 14, y + 15, { size: 14, weight: 'bold', color: '#e8dfcf', baseline: 'middle' })
         if (hold > 0) {
-          ui.fillRR(ctx, pad + 14, y + 25, 56, 14, 7, 'rgba(255,201,60,0.15)')
-          ui.text(ctx, '持 ' + hold + ' 份', pad + 42, y + 32, {
-            size: 9, color: '#ffd97a', align: 'center', baseline: 'middle'
+          ui.fillRR(ctx, pad + 14, y + 24, 56, 15, 7, 'rgba(255,201,60,0.16)')
+          ui.text(ctx, '持 ' + hold + ' 份', pad + 42, y + 31.5, {
+            size: 9, weight: 'bold', color: '#ffd97a', align: 'center', baseline: 'middle'
           })
         }
-        ui.text(ctx, '¥' + p, w - pad - 96, y + 15, { size: 14, weight: 'bold', color: '#e8dfcf', align: 'right' })
-        ui.text(ctx, (pc >= 0 ? '▲' : '▼') + fmtPct(pc), w - pad - 14, y + 15, {
-          size: 12, weight: 'bold', color: pc >= 0 ? UP : DOWN, align: 'right'
+        ui.text(ctx, '¥' + p, w - pad - 100, y + 15, { size: 14, weight: 'bold', color: '#f2ead8', align: 'right', baseline: 'middle' })
+        // 涨跌徽章：小色块底 + 红涨绿跌，一眼可读
+        ui.fillRR(ctx, w - pad - 58, y + 7, 56, 16, 8, pc >= 0 ? 'rgba(255,90,78,0.16)' : 'rgba(62,207,122,0.16)')
+        ui.text(ctx, (pc >= 0 ? '▲' : '▼') + fmtPct(pc), w - pad - 30, y + 15, {
+          size: 11, weight: 'bold', color: pc >= 0 ? UP : DOWN, align: 'center', baseline: 'middle'
         })
         if (hold > 0 && store.state.market.avg[g.id]) {
           ui.text(ctx, '均 ¥' + store.state.market.avg[g.id], w - pad - 14, y + 32, {
-            size: 10, color: 'rgba(220,210,190,0.5)', align: 'right'
+            size: 10, color: 'rgba(220,210,190,0.5)', align: 'right', baseline: 'middle'
           })
         }
         // 展开的交易区：一行三个大按钮
@@ -415,11 +578,11 @@ const scene = {
     if (this.msg) {
       ui.text(ctx, this.msg.text, w / 2, by - 12, {
         size: 13, weight: 'bold', color: this.msg.color, align: 'center',
-        baseline: 'middle', shadow: '#000', shadowDy: 2
+        baseline: 'middle'
       })
     }
 
-    // ---------- 涨停演出 ----------
+    // ---------- 大赚演出 ----------
     if (this.banner) this.drawBanner(ctx, w, h)
 
     // ---------- 重置弹窗（唯一保留的弹窗：破产/死线/逾期×2） ----------
@@ -428,6 +591,10 @@ const scene = {
       this.modal.L = ui.modalLayout(w, h, this.modal.m)
       ui.drawModal(ctx, w, h, this.modal.m, this.modal.L)
     }
+
+    // ---------- 每日新闻弹窗（重置弹窗之上、指引之下） ----------
+    // 有阻塞型重置弹窗时不显示，避免两层弹窗打架
+    if (this.newsPopup && !this.modal) this.drawNewsPopup(ctx, w, h)
 
     // ---------- 首次指引（最上层） ----------
     if (this.guide) {
@@ -453,7 +620,7 @@ const scene = {
     const reason = this.pendingReset
     const reasons = {
       overdue: '连续两次没能还上还款日——债务反噬，命运重掷。',
-      deadline: '30 天到了，债没还完。这一世，到此为止。',
+      deadline: '31 天到了，债没还完。这一世，到此为止。',
       bankrupt: '现金连一根肠都买不起，炒货也变不了现。身无分文。'
     }
     this.modal = {
@@ -472,7 +639,7 @@ const scene = {
     this.pendingReset = null
   },
 
-  // 涨停演出
+  // 大赚演出
   drawBanner(ctx, w, h) {
     const b = this.banner
     const a = Math.min(1, b.life / 0.4)
@@ -486,7 +653,7 @@ const scene = {
     ui.fillRR(ctx, 30, h * 0.3, bw, 74, 16, 'rgba(20,16,6,0.92)')
     ui.strokeRR(ctx, 30, h * 0.3, bw, 74, 16, '#ffd97a', 2)
     ui.text(ctx, b.text, w / 2, h * 0.3 + 24, {
-      size: 19, weight: 'bold', color: '#ffd97a', align: 'center', baseline: 'middle', shadow: '#000', shadowDy: 2
+      size: 19, weight: 'bold', color: '#ffd97a', align: 'center', baseline: 'middle'
     })
     ui.text(ctx, b.sub, w / 2, h * 0.3 + 52, {
       size: 12, color: '#ffe9a8', align: 'center', baseline: 'middle'
@@ -497,7 +664,7 @@ const scene = {
   bigWinShow(r) {
     const G = SM.G
     this.banner = {
-      text: '涨 停 ！ +' + Math.round(r.pnl * 10) / 10 + ' 元',
+      text: '大 赚 ！ +' + Math.round(r.pnl * 10) / 10 + ' 元',
       sub: '老刘：「疯了疯了……这都能被你猜中！」',
       life: 2.4
     }
@@ -536,15 +703,16 @@ const scene = {
 
   // ---------- 交互 ----------
   down(x, y) {
+    if (this.newsPopup || this.modal) { this.press = null; return }
     this.sc.down(y)
     this.press = { x, y }
   },
   move(x, y) {
-    if (this.guide) return
+    if (this.guide || this.newsPopup || this.modal) return
     this.sc.move(y)
   },
   up(x, y) {
-    // 涨停演出：点击提前结束
+    // 大赚演出：点击提前结束
     if (this.banner) {
       if (this.banner.life > 1.8) return // 刚弹出 0.6 秒内忽略（防误触）
       this.banner = null
@@ -560,6 +728,17 @@ const scene = {
       this.modal = null
       if (typeof r === 'number' && m.onButton) m.onButton(r)
       else if (r === 'confirm' && m.onConfirm) m.onConfirm()
+      return
+    }
+
+    // 每日新闻弹窗：点按钮或点卡片外遮罩都关闭（优先于新手指引）
+    if (this.newsPopup) {
+      const L = this.newsPopup.L
+      if (!L) return
+      if (ui.hit(L.btn, x, y) || ui.modalOutside(L, x, y)) {
+        this.newsPopup = null
+        vibrate('light')
+      }
       return
     }
 
@@ -579,6 +758,7 @@ const scene = {
         }
         const r = store.buyGood('soybean', 1)
         if (r.ok) {
+          store.state.market.liuTreated = true // 指引里的代买已含请客，标记避免重复免单
           store.state.money = Math.round((store.state.money + r.total) * 100) / 100
           store.save()
           this.sel = 'soybean'
@@ -601,6 +781,21 @@ const scene = {
 
     const L = this.L
     const cy = y - this.sc.off
+
+    // 分类筛选 Tab（内容坐标；指引期间不切，保证能看到大豆/淀粉）
+    if (!this.guide) {
+      for (const k of ['ALL', 'A', 'B', 'C']) {
+        if (ui.hit(L.btns['cat_' + k], x, cy)) {
+          if (this.catFilter !== k) {
+            this.catFilter = k
+            this.sel = null
+            this.sc.off = 0
+            vibrate('light')
+          }
+          return
+        }
+      }
+    }
 
     // 固定底部（屏幕坐标）
     if (ui.hit(L.btns.menu, x, y)) {
@@ -656,6 +851,18 @@ const scene = {
     // 晨报卡关闭（内容坐标）
     if (L.reportCard && ui.hit(L.reportCard, x, cy)) {
       this.report = null
+      return
+    }
+
+    // 持仓明细：快捷全卖 / 展开收起（内容坐标，在行情行之前判）
+    if (L.rowsHold) {
+      for (const id in L.rowsHold) {
+        if (ui.hit(L.btns['hsell_' + id], x, cy)) { this.sellAll(id); return }
+      }
+    }
+    if (L.gHold && ui.hit(L.gHold, x, cy)) {
+      this.holdOpen = !this.holdOpen
+      vibrate('light')
       return
     }
 
