@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>合成肠摊 · 玩法原型（烤肠路）</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #14131a;
+    color: #e8e2d4;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 24px 12px 48px;
+  }
+  .wrap { width: 100%; max-width: 430px; }
+  h1 { font-size: 18px; font-weight: 500; margin: 0 0 4px; color: #ffd97a; }
+  .sub { font-size: 12px; color: #9a93a8; margin: 0 0 20px; line-height: 1.6; }
+  .label { font-size: 13px; color: #b8b0c4; margin: 0 0 8px; }
+  #chain { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 18px; }
+  .chip {
+    font-size: 11px; padding: 4px 7px; border-radius: 8px;
+    border: 1px solid #3a3546; background: #201e29; color: #cfc7d8;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .chip.hit { border-color: #6fd39a; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  #grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 18px;
+  }
+  .cell {
+    height: 46px; border-radius: 8px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 3px; font-size: 11px;
+    border: 1px solid #3a3546; background: #201e29; color: #cfc7d8;
+    user-select: none; position: relative;
+  }
+  .cell.empty { cursor: pointer; border-style: dashed; color: #6b6478; font-size: 16px; }
+  .cell.empty:hover { background: #2b2836; }
+  .cell.drop { border: 2px solid #6fd39a; }
+  .cell.hintcell { border: 2px solid #ffd97a; box-shadow: 0 0 10px rgba(255,217,122,.28); }
+  .cell.hintcell::after {
+    content: '荐'; position: absolute; top: -7px; right: -4px;
+    font-size: 9px; line-height: 1.4; background: #ffd97a; color: #14131a;
+    border-radius: 6px; padding: 0 4px; font-weight: 700;
+  }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .stat { background: #201e29; border-radius: 8px; padding: 10px; }
+  .stat .k { font-size: 12px; color: #9a93a8; }
+  .stat .v { font-size: 20px; font-weight: 500; color: #ffd97a; }
+  #msg {
+    background: #232a3a; color: #9fc4ff; border-radius: 8px;
+    padding: 10px 12px; font-size: 13px; line-height: 1.5; margin-bottom: 14px;
+    min-height: 42px;
+  }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    font-family: inherit; font-size: 13px; padding: 9px 12px; border-radius: 8px;
+    border: 1px solid #4a4456; background: #2b2836; color: #e8e2d4; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #383447; }
+  button:disabled { opacity: .38; cursor: default; }
+  button.primary { border-color: #a8762b; background: #3a2e1c; color: #ffd97a; }
+  button.aid { border-color: #5a5170; background: #262232; color: #cfc7e8; }
+  button.aid:hover:not(:disabled) { background: #332d45; }
+  .badge { font-size: 11px; color: #ffd97a; }
+  .grp-label { font-size: 11px; color: #7b7488; margin: 14px 0 6px; }
+  .note { font-size: 12px; color: #8b8498; margin-top: 18px; line-height: 1.7; }
+  .help-btn { font-size: 11px; padding: 5px 9px; border-color: #5a5170; color: #cfc7e8; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+
+  /* ---- 玩法教程浮层 ---- */
+  #tutor { position: fixed; inset: 0; background: rgba(10,9,14,.88); display: flex;
+    align-items: center; justify-content: center; padding: 18px; z-index: 10; }
+  #tutor.hidden { display: none; }
+  .tcard { width: 100%; max-width: 400px; background: #1e1c26; border: 1px solid #4a4456;
+    border-radius: 14px; padding: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.55); }
+  .tstep { font-size: 11px; color: #8b8498; letter-spacing: 1px; }
+  .ttitle { font-size: 17px; color: #ffd97a; margin: 6px 0 12px; font-weight: 500; }
+  .tvisual { background: #232130; border-radius: 10px; padding: 14px; display: flex;
+    align-items: center; justify-content: center; gap: 12px; min-height: 104px; flex-wrap: wrap; }
+  .mini { display: grid; grid-template-columns: repeat(3, 22px); grid-auto-rows: 22px; gap: 3px; }
+  .mc { border-radius: 4px; border: 1px solid #3a3546; background: #2a2735; }
+  .mc.f1 { background: #8b8498; border-color: #8b8498; }
+  .mc.f2 { background: #6fa8ff; border-color: #6fa8ff; }
+  .mc.f3 { background: #5fd0b0; border-color: #5fd0b0; }
+  .mc.f4 { background: #7fd79a; border-color: #7fd79a; }
+  .mc.f5 { background: #ffcf7a; border-color: #ffcf7a; }
+  .mc.f6 { background: #ff9a7a; border-color: #ff9a7a; }
+  .mc.f7 { background: #ff7ad9; border-color: #ff7ad9; }
+  .mc.pick { outline: 2px solid #ffd97a; outline-offset: 2px; }
+  .tarrow { color: #ffd97a; font-size: 16px; }
+  .tdesc { font-size: 13px; color: #cfc7d8; line-height: 1.7; min-height: 44px; margin: 12px 0 4px; }
+  .tdots { display: flex; gap: 5px; margin: 10px 0; }
+  .tdot { width: 6px; height: 6px; border-radius: 50%; background: #4a4456; }
+  .tdot.on { background: #ffd97a; }
+  .tfoot { display: flex; gap: 8px; margin-top: 6px; }
+  .tfoot button { flex: 1; }
+  .tstat { background: #201e29; border: 1px solid #3a3546; border-radius: 8px;
+    padding: 8px 6px; text-align: center; min-width: 88px; }
+  .tstat .k { font-size: 10px; color: #9a93a8; }
+  .tstat .v { font-size: 15px; color: #ffd97a; }
+  .tchain { display: flex; align-items: center; gap: 5px; }
+  .tshapes { display: flex; gap: 12px; align-items: flex-start; justify-content: center; flex-wrap: wrap; }
+  .tshape { text-align: center; }
+  .tshape .cap { font-size: 10px; color: #9a93a8; margin-top: 5px; }
+  .tshape .cap b { color: #ffd97a; font-weight: 500; }
+  #leveldone { position: fixed; inset: 0; background: rgba(10,9,14,.9); display: flex;
+    align-items: center; justify-content: center; padding: 18px; z-index: 12; }
+  #leveldone.hidden { display: none; }
+  #level { position: fixed; inset: 0; background: rgba(10,9,14,.55); display: flex;
+    align-items: flex-end; justify-content: center; padding: 12px; z-index: 11; pointer-events: none; }
+  #level .tcard { pointer-events: auto; }
+  #level.hidden { display: none; }
+  .lvcell { width: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>合成肠摊 · 烤肠路玩法原型</h1>
+    <button id="btutor" class="help-btn">? 玩法教程</button>
+  </div>
+  <p class="sub">点空格投淀粉粒，三个上下左右相连就合成上一级。第一次进来先走图解教程，再过一关动手教学，随时可点右上角重看。</p>
+
+  <p class="label">合成链 · 绿框是当前达到的最高等级</p>
+  <div id="chain"></div>
+
+  <p class="label">烤盘 6×6 · 点空格投一粒淀粉</p>
+  <div id="grid"></div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">今晚营业额</div><div class="v" id="income">¥0</div></div>
+    <div class="stat"><div class="k">今晚目标</div><div class="v">¥120</div></div>
+    <div class="stat"><div class="k">距期款还差</div><div class="v">¥87</div></div>
+  </div>
+
+  <div id="msg"></div>
+
+  <p class="grp-label">演示</p>
+  <div class="btns">
+    <button id="blevel" class="primary">重玩教学关卡</button>
+    <button id="b1">投一粒到空格</button>
+    <button id="b2">摆一个三级连锁</button>
+  </div>
+
+  <p class="grp-label">辅助 · 有次数限制 [PLACEHOLDER]</p>
+  <div class="btns">
+    <button id="bhint" class="aid">提示 <span class="badge" id="nhint">×3</span></button>
+    <button id="bshuf" class="aid">打乱 <span class="badge" id="nshuf">×2</span></button>
+    <button id="bretry" class="aid">重开今晚 ↻</button>
+  </div>
+
+  <p class="note">
+    辅助按钮只给机会、不代打：提示只圈出"投这里能合成"的空格，落位仍由你决定；打乱只重排现有物品、不改数量与等级；重开今晚收入清零、次数重置，并显示上一世差多少——这才是"再来一把"。<br>
+    故意不做「撤销」：它能立刻回滚近失，会消解"就差一点，再来"的上头感。<br>
+    次数（提示 3 / 打乱 2）均为 [PLACEHOLDER]，待 playtest。<br>
+    对应 GDD 第 4.2.1 节：合成结果永远落在最后投放的那一格，连锁也堆在同一格。原型只验证制作手感，不含顾客交付与声望；售价/配色为示意值，以 GDD 第 4.1、11 节为准。
+  </p>
+</div>
+
+<div id="tutor" class="hidden">
+  <div class="tcard">
+    <div class="tstep" id="tstep">第 1 / 4 步</div>
+    <div class="ttitle" id="ttitle"></div>
+    <div class="tvisual" id="tvisual"></div>
+    <div class="tdesc" id="tdesc"></div>
+    <div class="tdots" id="tdots"></div>
+    <div class="tfoot">
+      <button id="tprev">上一步</button>
+      <button id="tnext" class="primary">下一步</button>
+      <button id="tskip">跳过</button>
+    </div>
+  </div>
+</div>
+
+<div id="level" class="hidden">
+  <div class="tcard">
+    <div class="tstep">动手教学关 · 共 3 关</div>
+    <div class="ttitle" id="lvtitle"></div>
+    <div class="tdesc" id="lvdesc"></div>
+    <div class="tvisual" id="lvvisual" style="min-height:52px"></div>
+    <div class="tdots" id="lvdots"></div>
+    <div class="tfoot">
+      <button id="lvquit" class="aid">退出教学</button>
+    </div>
+  </div>
+</div>
+
+<div id="leveldone" class="hidden">
+  <div class="tcard">
+    <div class="tstep">教学关 · 全部完成</div>
+    <div class="ttitle">出师了</div>
+    <div class="tdesc">三关都过了：投粒、三连合成、落点与连锁。现在去把这一晚的营业额做出来——距期款还差 ¥87。</div>
+    <div class="tfoot"><button id="lvdone" class="primary">开始摆摊</button></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var LV = [
+    { n: '淀粉粒', color: '#8b8498' },
+    { n: '面糊',   color: '#6fa8ff' },
+    { n: '生肠',   color: '#5fd0b0' },
+    { n: '烤肠',   color: '#7fd79a' },
+    { n: '脆皮肠', color: '#ffcf7a' },
+    { n: '爆辣肠', color: '#ff9a7a' },
+    { n: '传说肠', color: '#ff7ad9' }
+  ];
+  var PRICE = { 3: 3, 4: 9, 5: 27, 6: 81, 7: 243 };
+  var HINT_MAX = 3, SHUF_MAX = 2; // [PLACEHOLDER]
+  var grid, income, maxLv, msg, busy, flash, hintCell, hintsLeft, shufflesLeft;
+  var lvlActive = false; // 教学关卡状态
+
+  function init() {
+    grid = [];
+    for (var r = 0; r < 6; r++) { grid.push([0, 0, 0, 0, 0, 0]); }
+    income = 0; maxLv = 0; busy = false; flash = null; hintCell = null;
+    hintsLeft = HINT_MAX; shufflesLeft = SHUF_MAX;
+    msg = '点一个空格，投下第一粒淀粉';
+    render();
+  }
+
+  function cloneGrid(g) { return g.map(function (row) { return row.slice(); }); }
+
+  // ---------- 动手教学关卡：3 关，每关给残局，玩家必须自己落子过关 ----------
+  var LVL_KEY = 'sausageLevelPassed';
+  function gridFromPairs(pairs) {
+    var g = [];
+    for (var r = 0; r < 6; r++) g.push([0, 0, 0, 0, 0, 0]);
+    for (var i = 0; i < pairs.length; i++) g[pairs[i][0]][pairs[i][1]] = pairs[i][2];
+    return g;
+  }
+  // 每关：goal(grid) 达成即过；goalText 提示；hint 为金框落点；failText 落错后的引导
+  var LVL = [
+    {
+      title: '关卡 1 · 投一粒',
+      desc: '点任意空格，投下一粒淀粉粒。投放免费、无限。',
+      hintText: '点一个空格，落下第一粒淀粉',
+      setup: function () { return gridFromPairs([]); },
+      goal: function (g) { return g.some(function (row) { return row.some(function (v) { return v >= 1; }); }); }
+    },
+    {
+      title: '关卡 2 · 凑三个合成',
+      desc: '盘上已有两粒淀粉。照金框提示投第三粒，三个连成一片，合成面糊。',
+      hintText: '金框那格投下去，正好三连',
+      setup: function () { return gridFromPairs([[2, 2, 1], [2, 3, 1]]); },
+      hint: [2, 4],
+      goal: function (g) { return g[2][4] === 2; },
+      failText: '投错位置了——三粒要上下左右连成一片才算。点「再来一次」，照金框投。'
+    },
+    {
+      title: '关卡 3 · 落点与连锁',
+      desc: '盘上摆好了淀粉、面糊、生肠三对。点金框那格，落点每升一级就吞掉周围同级，连蹦三级。',
+      hintText: '点正中间那格，看它连升',
+      setup: function () { return gridFromPairs([[3, 2, 1], [4, 2, 1], [1, 2, 2], [0, 2, 2], [2, 1, 3], [2, 0, 3]]); },
+      hint: [2, 2],
+      goal: function (g) { return g[2][2] === 4; },
+      failText: '要落在正中间那格，才会逐级把周围的同类吞进来。点「再来一次」重试。'
+    }
+  ];
+  var lvStage = 0, lvBusy = false;
+
+  function lvlSetup() {
+    var s = LVL[lvStage];
+    grid = s.setup();
+    income = 0; maxLv = 0; busy = false; flash = null;
+    hintCell = s.hint ? s.hint.slice() : null;
+    lvBusy = false;
+    msg = s.hintText;
+    renderLvOverlay();
+    render();
+  }
+  function renderLvOverlay() {
+    var s = LVL[lvStage];
+    document.getElementById('lvtitle').textContent = s.title;
+    document.getElementById('lvdesc').textContent = s.desc;
+    document.getElementById('lvvisual').textContent = s.hintText;
+    var dots = '';
+    for (var i = 0; i < LVL.length; i++) dots += '<span class="tdot' + (i === lvStage ? ' on' : '') + '"></span>';
+    document.getElementById('lvdots').innerHTML = dots;
+  }
+  function levelStart() {
+    lvlActive = true;
+    lvStage = 0;
+    document.getElementById('tutor').classList.add('hidden');
+    document.getElementById('leveldone').classList.add('hidden');
+    document.getElementById('level').classList.remove('hidden');
+    lvlSetup();
+  }
+  function levelTick() {
+    if (!lvlActive || lvStage >= LVL.length || lvBusy) return;
+    lvBusy = true;
+    var s = LVL[lvStage];
+    if (s.goal(grid)) {
+      if (lvStage === LVL.length - 1) {
+        document.getElementById('level').classList.add('hidden');
+        document.getElementById('leveldone').classList.remove('hidden');
+        try { localStorage.setItem(LVL_KEY, '1'); } catch (e) {}
+        lvStage = LVL.length;
+      } else {
+        lvStage++;
+        setTimeout(lvlSetup, 620);
+      }
+    } else if (s.failText) {
+      msg = s.failText;
+      render();
+      setTimeout(lvlSetup, 900);
+    } else {
+      lvBusy = false;
+    }
+  }
+  function levelAbort() {
+    document.getElementById('level').classList.add('hidden');
+    document.getElementById('leveldone').classList.add('hidden');
+    lvlActive = false; lvBusy = false;
+    init();
+  }
+
+  function floodOn(g, r, c, v) {
+    var seen = {}, stack = [[r, c]], out = [];
+    while (stack.length) {
+      var p = stack.pop(), i = p[0], j = p[1], k = i + ',' + j;
+      if (seen[k] || i < 0 || i > 5 || j < 0 || j > 5 || g[i][j] !== v) continue;
+      seen[k] = 1; out.push(p);
+      stack.push([i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]);
+    }
+    return out;
+  }
+  function flood(r, c, v) { return floodOn(grid, r, c, v); }
+
+  // 在副本上模拟从 (r,c) 开始的完整连锁，返回收益与连锁级数（不改真实棋盘）
+  function simResolve(g, r, c) {
+    var gain = 0, depth = 0;
+    while (true) {
+      var lv = g[r][c];
+      if (!lv || lv >= 7) break;
+      var comp = floodOn(g, r, c, lv);
+      if (comp.length < 3) break;
+      for (var i = 0; i < comp.length; i++) {
+        if (comp[i][0] !== r || comp[i][1] !== c) g[comp[i][0]][comp[i][1]] = 0;
+      }
+      g[r][c] = lv + 1;
+      if (PRICE[lv + 1]) gain += PRICE[lv + 1];
+      depth++;
+    }
+    return { gain: gain, depth: depth };
+  }
+
+  // 找 best drop：模拟每个空格投一粒后的连锁，取收益最高（并列看连锁深度）
+  function findBestDrop(g) {
+    var best = null;
+    for (var r = 0; r < 6; r++) for (var c = 0; c < 6; c++) {
+      if (g[r][c]) continue;
+      var sim = cloneGrid(g); sim[r][c] = 1;
+      var res = simResolve(sim, r, c);
+      var score = res.gain * 100 + res.depth;
+      if (!best || score > best.score) best = { r: r, c: c, gain: res.gain, depth: res.depth, score: score };
+    }
+    return best;
+  }
+
+  // 没有立即合成机会时：找相邻淀粉粒最多、且靠中心的空格，为下次三连铺路
+  function findSeedDrop(g) {
+    var best = null;
+    for (var r = 0; r < 6; r++) for (var c = 0; c < 6; c++) {
+      if (g[r][c]) continue;
+      var n = 0;
+      var nb = [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]];
+      for (var i = 0; i < nb.length; i++) {
+        var p = nb[i];
+        if (p[0] >= 0 && p[0] < 6 && p[1] >= 0 && p[1] < 6 && g[p[0]][p[1]] === 1) n++;
+      }
+      var score = n * 10 - (Math.abs(r - 2.5) + Math.abs(c - 2.5));
+      if (!best || score > best.score) best = { r: r, c: c, score: score };
+    }
+    return best;
+  }
+
+  function doHint() {
+    if (lvlActive || busy || hintsLeft <= 0) return;
+    hintsLeft--;
+    var b = findBestDrop(grid);
+    if (!b) { hintCell = null; msg = '烤盘满了，先「打乱」或「重开今晚」'; render(); return; }
+    if (b.depth > 0) {
+      hintCell = [b.r, b.c];
+      msg = '提示：投金框那格，可连升 ' + b.depth + ' 级 · 约 +¥' + b.gain + '（落位仍由你决定）';
+    } else {
+      var s = findSeedDrop(grid);
+      hintCell = s ? [s.r, s.c] : null;
+      msg = '提示：眼下没有立即合成；投金框那格先铺路，攒够三个再合';
+    }
+    render();
+  }
+
+  function doShuffle() {
+    if (lvlActive || busy || shufflesLeft <= 0) return;
+    var vals = [];
+    for (var r = 0; r < 6; r++) for (var c = 0; c < 6; c++) {
+      if (grid[r][c]) vals.push(grid[r][c]);
+    }
+    if (vals.length < 3) { msg = '盘上不足三件，打乱没意义'; return; }
+    shufflesLeft--;
+
+    var g = [], rr, cc;
+    for (rr = 0; rr < 6; rr++) g.push([0, 0, 0, 0, 0, 0]);
+    var items = vals.slice();
+
+    // 保证救济：方格网格里两个"直连"格子没有共同邻居，必须摆成对角才有一个空格同时邻接两粒。
+    // 有两粒以上淀粉时，主动摆成对角 (r,c)/(r+1,c+1)，玩家在另一个角投一粒即三连。
+    var starch = 0;
+    for (var i = 0; i < items.length; i++) if (items[i] === 1) starch++;
+    var guaranteed = false;
+    if (starch >= 2) {
+      for (var t = 0; t < 80 && !guaranteed; t++) {
+        var r = Math.floor(Math.random() * 5), c = Math.floor(Math.random() * 5);
+        if (!g[r][c] && !g[r][c + 1] && !g[r + 1][c] && !g[r + 1][c + 1]) {
+          g[r][c] = 1; g[r + 1][c + 1] = 1;
+          var removed = 0;
+          for (var i = 0; i < items.length && removed < 2;) {
+            if (items[i] === 1) { items.splice(i, 1); removed++; } else i++;
+          }
+          guaranteed = true;
+        }
+      }
+    }
+
+    // 其余物品随机撒到剩余空格（数量、等级分布严格守恒）
+    var slots = [];
+    for (var s = 0; s < 36; s++) {
+      rr = Math.floor(s / 6); cc = s % 6;
+      if (!g[rr][cc]) slots.push(s);
+    }
+    for (var i = slots.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = slots[i]; slots[i] = slots[j]; slots[j] = tmp;
+    }
+    for (var k = 0; k < items.length && k < slots.length; k++) {
+      g[Math.floor(slots[k] / 6)][slots[k] % 6] = items[k];
+    }
+
+    grid = g;
+    var b = findBestDrop(grid);
+    hintCell = (b && b.depth > 0) ? [b.r, b.c] : null;
+    msg = (b && b.depth > 0)
+      ? (b.gain > 0
+        ? '打乱完成：金框那格可连升 ' + b.depth + ' 级 · 约 +¥' + b.gain
+        : '打乱完成：金框那格能合成了（面糊不卖钱，继续往上凑）')
+      : '打乱完成：淀粉粒太少，凑不出三连，先多投几粒';
+    render();
+  }
+
+  function doRetry() {
+    if (lvlActive) return;
+    var prev = income;
+    init();
+    if (prev > 0) {
+      var gap = Math.max(0, 120 - Math.round(prev));
+      msg = '重开今晚 · 上一世营业额 ¥' + Math.round(prev) +
+        '，距目标差 ¥' + gap + '（钱清零、次数重置，再来一把）';
+    }
+    render();
+  }
+
+  function resolve(r, c) {
+    var lv = grid[r][c];
+    if (!lv || lv >= 7) { busy = false; flash = null; render(); if (lvlActive) levelTick(); return; }
+    var comp = flood(r, c, lv);
+    if (comp.length < 3) { busy = false; flash = null; render(); if (lvlActive) levelTick(); return; }
+    for (var i = 0; i < comp.length; i++) {
+      if (comp[i][0] !== r || comp[i][1] !== c) grid[comp[i][0]][comp[i][1]] = 0;
+    }
+    grid[r][c] = lv + 1;
+    maxLv = Math.max(maxLv, lv + 1);
+    if (PRICE[lv + 1]) income += PRICE[lv + 1];
+    msg = '合成 ' + LV[lv - 1].n + ' → ' + LV[lv].n + '  ·  +¥' + (PRICE[lv + 1] || 0);
+    flash = [r, c];
+    render();
+    setTimeout(function () { resolve(r, c); }, 420);
+  }
+
+  function place(r, c) {
+    if (busy || lvBusy || grid[r][c] !== 0) return;
+    busy = true; flash = null; hintCell = null;
+    grid[r][c] = 1;
+    msg = '落下淀粉粒，检查三连…';
+    render();
+    setTimeout(function () { resolve(r, c); }, 180);
+  }
+
+  function nearMiss() {
+    var cnt = {};
+    for (var r = 0; r < 6; r++) for (var c = 0; c < 6; c++) {
+      var v = grid[r][c]; if (v) cnt[v] = (cnt[v] || 0) + 1;
+    }
+    for (var v = 6; v >= 1; v--) {
+      if (cnt[v] === 2) return '还差 1 个 ' + LV[v - 1].n + ' → ' + LV[v].n;
+    }
+    return '再凑三个相同就能升级';
+  }
+
+  function render() {
+    var g = document.getElementById('grid');
+    g.innerHTML = '';
+    for (var r = 0; r < 6; r++) for (var c = 0; c < 6; c++) {
+      var v = grid[r][c], d = document.createElement('div');
+      d.className = 'cell' + (v ? '' : ' empty');
+      if (flash && flash[0] === r && flash[1] === c) d.className += ' drop';
+      if (hintCell && hintCell[0] === r && hintCell[1] === c) d.className += ' hintcell';
+      if (v) {
+        d.style.borderColor = LV[v - 1].color;
+        d.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;background:' + LV[v - 1].color + '"></span>' +
+          '<span>' + LV[v - 1].n + '</span>';
+      } else {
+        d.textContent = '+';
+        (function (rr, cc) { d.onclick = function () { place(rr, cc); }; })(r, c);
+      }
+      g.appendChild(d);
+    }
+
+    var ch = document.getElementById('chain');
+    ch.innerHTML = '';
+    for (var i = 0; i < LV.length; i++) {
+      var s = document.createElement('span');
+      s.className = 'chip' + ((i + 1) === maxLv ? ' hit' : '');
+      s.innerHTML = '<span class="dot" style="background:' + LV[i].color + '"></span>' + (i + 1) + ' ' + LV[i].n;
+      ch.appendChild(s);
+    }
+
+    document.getElementById('income').textContent = '¥' + Math.round(income);
+    document.getElementById('msg').textContent = msg + '  ·  ' + nearMiss();
+    document.getElementById('nhint').textContent = '×' + hintsLeft;
+    document.getElementById('nshuf').textContent = '×' + shufflesLeft;
+    var inLv = lvlActive;
+    document.getElementById('b1').disabled = busy || inLv;
+    document.getElementById('b2').disabled = busy || inLv;
+    document.getElementById('bhint').disabled = busy || inLv || hintsLeft <= 0;
+    document.getElementById('bshuf').disabled = busy || inLv || shufflesLeft <= 0;
+    document.getElementById('bretry').disabled = inLv;
+  }
+
+  document.getElementById('blevel').onclick = levelStart;
+  document.getElementById('lvquit').onclick = levelAbort;
+  document.getElementById('lvdone').onclick = levelAbort;
+
+  document.getElementById('b1').onclick = function () {
+    var e = [];
+    for (var r = 0; r < 6; r++) for (var c = 0; c < 6; c++) if (!grid[r][c]) e.push([r, c]);
+    if (!e.length) { msg = '糊盘了，收摊（不扣钱，只结束今晚）'; busy = false; render(); return; }
+    var p = e[Math.floor(Math.random() * e.length)];
+    place(p[0], p[1]);
+  };
+  document.getElementById('b2').onclick = function () {
+    init();
+    // 落点 (2,2) 周围摆好：竖排两个淀粉 + 两个面糊 + 两个生肠
+    grid[3][2] = 1; grid[4][2] = 1;
+    grid[1][2] = 2; grid[0][2] = 2;
+    grid[2][1] = 3; grid[2][0] = 3;
+    msg = '连锁布局已摆好：点正中间那格（第 3 行第 3 列）';
+    render();
+  };
+  document.getElementById('bhint').onclick = doHint;
+  document.getElementById('bshuf').onclick = doShuffle;
+  document.getElementById('bretry').onclick = doRetry;
+
+  // ---------------- 玩法教程：图解优先，每步一句话 ----------------
+  var TUT_KEY = 'sausageMergeTutorSeen';
+  var tutStep = 0;
+
+  // 迷你棋盘：3×3，值为等级，pick 为金框落点
+  function mini(cells, pick) {
+    var h = '<div class="mini">';
+    for (var i = 0; i < 9; i++) {
+      var v = cells[i] || 0;
+      var isPick = pick != null && i === pick;
+      h += '<div class="mc' + (v ? ' f' + v : '') + (isPick ? ' pick' : '') + '"></div>';
+    }
+    return h + '</div>';
+  }
+  var ARROW = '<span class="tarrow">→</span>';
+
+  var TUT = [
+    {
+      title: '1 · 投一粒淀粉',
+      desc: '点烤盘任意空格，落下一粒淀粉粒。投放免费、无限——唯一的限制是 36 个格子。',
+      visual: function () {
+        return mini([0,0,0, 0,1,0, 0,0,0], 4) + ARROW +
+          '<span style="font-size:12px;color:#cfc7d8">落在你点的那格</span>';
+      }
+    },
+    {
+      title: '2 · 三种摆法 · 落点',
+      desc: '三个相同物品上下左右连成一片就升级（斜角不算）——横、竖、拐角三种都算。金框是"最后投的那粒"，合成结果就落在金框这格，还会继续吞掉周围同级、连锁升级。',
+      visual: function () {
+        function sh(cells, pick, cap) {
+          return '<div class="tshape">' + mini(cells, pick) + '<div class="cap">' + cap + '</div></div>';
+        }
+        return '<div class="tshapes">' +
+          sh([0,0,0, 1,1,1, 0,0,0], 5, '横 · 落右端') +
+          sh([0,1,0, 0,1,0, 0,1,0], 7, '竖 · 落下端') +
+          sh([0,0,0, 0,1,1, 0,1,0], 7, '拐角 · 落角') +
+          '</div>';
+      }
+    },
+    {
+      title: '3 · 连起来看数字',
+      desc: '三个数字都是"近失"：今晚营业额、今晚目标、距期款还差。合成 L3 以上才计钱。',
+      visual: function () {
+        return '<div class="tstat"><div class="k">营业额</div><div class="v">¥12</div></div>' +
+          '<div class="tstat"><div class="k">今晚目标</div><div class="v">¥120</div></div>' +
+          '<div class="tstat"><div class="k">距期款差</div><div class="v">¥87</div></div>';
+      }
+    },
+    {
+      title: '4 · 辅助按钮只给机会',
+      desc: '提示圈落点、打乱重排、重开今晚清零重来——都不替你决定放哪。落位，永远是你自己的一手。',
+      visual: function () {
+        return '<div class="tchain"><span class="mc f1"></span>' + ARROW +
+          '<span class="mc f2"></span>' + ARROW + '<span class="mc f3"></span>' + ARROW +
+          '<span class="mc f4"></span></div>';
+      }
+    }
+  ];
+
+  function renderTutor() {
+    var s = TUT[tutStep];
+    document.getElementById('tstep').textContent = '第 ' + (tutStep + 1) + ' / ' + TUT.length + ' 步';
+    document.getElementById('ttitle').textContent = s.title;
+    document.getElementById('tvisual').innerHTML = s.visual();
+    document.getElementById('tdesc').textContent = s.desc;
+    var dots = '';
+    for (var i = 0; i < TUT.length; i++) dots += '<span class="tdot' + (i === tutStep ? ' on' : '') + '"></span>';
+    document.getElementById('tdots').innerHTML = dots;
+    document.getElementById('tprev').disabled = tutStep === 0;
+    document.getElementById('tnext').textContent = tutStep === TUT.length - 1 ? '去做教学关' : '下一步';
+  }
+
+  function openTutor() {
+    tutStep = 0;
+    document.getElementById('tutor').classList.remove('hidden');
+    renderTutor();
+  }
+  function closeTutor(goLevel) {
+    document.getElementById('tutor').classList.add('hidden');
+    try { localStorage.setItem(TUT_KEY, '1'); } catch (e) {}
+    if (goLevel) levelStart();
+  }
+
+  document.getElementById('btutor').onclick = openTutor;
+  document.getElementById('tprev').onclick = function () {
+    if (tutStep > 0) { tutStep--; renderTutor(); }
+  };
+  document.getElementById('tnext').onclick = function () {
+    if (tutStep < TUT.length - 1) { tutStep++; renderTutor(); }
+    else closeTutor(true);
+  };
+  document.getElementById('tskip').onclick = closeTutor;
+
+  init();
+  // 首次进入自动弹教程；看过一次后不再打扰
+  var seen = false;
+  try { seen = localStorage.getItem(TUT_KEY) === '1'; } catch (e) {}
+  if (!seen) openTutor();
+})();
+</script>
+</body>
+</html>
