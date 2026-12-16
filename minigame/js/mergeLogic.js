@@ -3,6 +3,8 @@
 // 规则来源：GDD v2 第3章（四方向 flood fill / 三合一 / 固定落点 / 递归连锁 / MAX_LEVEL 保护）
 // 与 UX 规格 §3（提示打分 / 打乱守恒重排 / 不留死局）
 
+// SIDE 是「默认/正式关」边长。逻辑函数一律按传入 grid.length 推导实际边长，
+// 因此第一关 3×3、第二关 7×7 共用同一套规则，7×7 行为与改造前完全一致。
 const SIDE = 7
 const EMPTY = 0
 
@@ -20,52 +22,57 @@ const LEVELS = [
 ]
 const MAX_LEVEL = LEVELS.length - 1
 
-function createGrid() {
-  const g = new Array(SIDE)
-  for (let r = 0; r < SIDE; r++) {
-    g[r] = new Array(SIDE)
-    for (let c = 0; c < SIDE; c++) g[r][c] = EMPTY
+function createGrid(side) {
+  const n = side || SIDE
+  const g = new Array(n)
+  for (let r = 0; r < n; r++) {
+    g[r] = new Array(n)
+    for (let c = 0; c < n; c++) g[r][c] = EMPTY
   }
   return g
 }
 
 function cloneGrid(grid) {
-  const g = new Array(SIDE)
-  for (let r = 0; r < SIDE; r++) g[r] = grid[r].slice()
+  const n = grid.length
+  const g = new Array(n)
+  for (let r = 0; r < n; r++) g[r] = grid[r].slice()
   return g
 }
 
-function inBounds(r, c) {
-  return r >= 0 && r < SIDE && c >= 0 && c < SIDE
+function inBounds(r, c, grid) {
+  const n = grid ? grid.length : SIDE
+  return r >= 0 && r < n && c >= 0 && c < n
 }
 
 function countEmpty(grid) {
-  let n = 0
-  for (let r = 0; r < SIDE; r++) {
-    for (let c = 0; c < SIDE; c++) if (grid[r][c] === EMPTY) n++
+  const n = grid.length
+  let cnt = 0
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) if (grid[r][c] === EMPTY) cnt++
   }
-  return n
+  return cnt
 }
 
 // 四方向 flood fill：只收集与起点同等级、上下左右连通的格子（斜角不算）。
 // 用显式栈迭代，避免递归深度风险。
 function floodFill(grid, row, col, level) {
-  if (!inBounds(row, col) || grid[row][col] !== level) return []
-  const seen = new Uint8Array(SIDE * SIDE)
+  const n = grid.length
+  if (!inBounds(row, col, grid) || grid[row][col] !== level) return []
+  const seen = new Uint8Array(n * n)
   const comp = []
-  const stack = [row * SIDE + col]
-  seen[row * SIDE + col] = 1
+  const stack = [row * n + col]
+  seen[row * n + col] = 1
   while (stack.length) {
     const idx = stack.pop()
-    const r = (idx / SIDE) | 0
-    const c = idx % SIDE
+    const r = (idx / n) | 0
+    const c = idx % n
     comp.push({ row: r, col: c })
     // 上 / 下 / 左 / 右
     const nb = [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]
     for (let k = 0; k < 4; k++) {
       const nr = nb[k][0], nc = nb[k][1]
-      if (!inBounds(nr, nc)) continue
-      const ni = nr * SIDE + nc
+      if (!inBounds(nr, nc, grid)) continue
+      const ni = nr * n + nc
       if (seen[ni]) continue
       if (grid[nr][nc] !== level) continue
       seen[ni] = 1
@@ -105,7 +112,7 @@ function resolve(grid, row, col, maxLevel, onStep) {
 
 // 投放并结算。返回 { ok, reason?, steps }。
 function place(grid, row, col, level, maxLevel, onStep) {
-  if (!inBounds(row, col)) return { ok: false, reason: 'oob' }
+  if (!inBounds(row, col, grid)) return { ok: false, reason: 'oob' }
   if (grid[row][col] !== EMPTY) return { ok: false, reason: 'occupied' }
   if (level < 1 || level > (maxLevel || MAX_LEVEL)) return { ok: false, reason: 'level' }
   grid[row][col] = level
@@ -116,7 +123,7 @@ function place(grid, row, col, level, maxLevel, onStep) {
 // 纯计算：模拟在某空格投放后的结果，不修改传入的 grid。供 hint 打分与打乱评分。
 // 返回 { mergeCnt, endLevel } 或 null（非空格 / 非法等级）。
 function simulatePlace(grid, row, col, level, maxLevel) {
-  if (!inBounds(row, col) || grid[row][col] !== EMPTY) return null
+  if (!inBounds(row, col, grid) || grid[row][col] !== EMPTY) return null
   const cap = maxLevel || MAX_LEVEL
   if (level < 1 || level > cap) return null
   const tmp = cloneGrid(grid)
@@ -129,13 +136,14 @@ function simulatePlace(grid, row, col, level, maxLevel) {
 // 返回 { row, col, mergeCnt, endLevel } 或 null（无空格 / 无任何落点）。
 function findHint(grid, selectedLevel, maxLevel) {
   const cap = maxLevel || MAX_LEVEL
+  const n = grid.length
   let best = null
-  for (let r = 0; r < SIDE; r++) {
-    for (let c = 0; c < SIDE; c++) {
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
       if (grid[r][c] !== EMPTY) continue
       const sim = simulatePlace(grid, r, c, selectedLevel, cap)
       if (!sim) continue
-      const dist = Math.abs(r - (SIDE - 1) / 2) + Math.abs(c - (SIDE - 1) / 2)
+      const dist = Math.abs(r - (n - 1) / 2) + Math.abs(c - (n - 1) / 2)
       if (!best ||
           sim.endLevel > best.endLevel ||
           (sim.endLevel === best.endLevel && sim.mergeCnt > best.mergeCnt) ||
@@ -150,15 +158,16 @@ function findHint(grid, selectedLevel, maxLevel) {
 // 是否存在「用 level 投放到空格能立即合成」的落点。用于满盘判定与打乱评分。
 function countImmediateMoves(grid, level, maxLevel) {
   const cap = maxLevel || MAX_LEVEL
-  let n = 0
-  for (let r = 0; r < SIDE; r++) {
-    for (let c = 0; c < SIDE; c++) {
+  const side = grid.length
+  let cnt = 0
+  for (let r = 0; r < side; r++) {
+    for (let c = 0; c < side; c++) {
       if (grid[r][c] !== EMPTY) continue
       const sim = simulatePlace(grid, r, c, level, cap)
-      if (sim && sim.mergeCnt > 0) n++
+      if (sim && sim.mergeCnt > 0) cnt++
     }
   }
-  return n
+  return cnt
 }
 
 function hasMergeMove(grid, level, maxLevel) {
@@ -169,11 +178,12 @@ function hasMergeMove(grid, level, maxLevel) {
 // 最多尝试 attempts 次，取「用 selectedLevel 投放时可立即合成的落点数」最多的布局，尽量不留死局。
 // 返回新 grid；棋子<=1 时返回 null（无意义，不扣次数）。
 function shuffleGrid(grid, selectedLevel, maxLevel, attempts) {
-  // 全盘 49 格一起洗（含空格），棋子不再局限原有位置
+  // 全盘一起洗（含空格），棋子不再局限原有位置；边长随当前关卡（3×3 / 7×7）
+  const n = grid.length
   const cells = []
   let occupied = 0
-  for (let r = 0; r < SIDE; r++) {
-    for (let c = 0; c < SIDE; c++) {
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
       const v = grid[r][c]
       cells.push(v)
       if (v !== EMPTY) occupied++
@@ -196,9 +206,9 @@ function shuffleGrid(grid, selectedLevel, maxLevel, attempts) {
     }
     const sig = arr.join(',')
     if (sig === inputSig) continue // 硬排除：与打乱前完全相同的排列，直接丢弃
-    const g = createGrid()
+    const g = createGrid(n)
     for (let i = 0; i < arr.length; i++) {
-      g[(i / SIDE) | 0][i % SIDE] = arr[i]
+      g[(i / n) | 0][i % n] = arr[i]
     }
     // 打分：尽量保留多个可合成落点（不留死局）；同分的都进池，最后随机选
     const score = countImmediateMoves(g, selectedLevel, cap)
@@ -214,15 +224,16 @@ function shuffleGrid(grid, selectedLevel, maxLevel, attempts) {
 // 每完成一级合成回调 onStep(step)，供上层收集动画帧。返回本轮全部 steps（按发生顺序）。
 function resolveAll(grid, maxLevel, onStep) {
   const cap = maxLevel || MAX_LEVEL
+  const n = grid.length
   const all = []
   let guard = 0
   // 每轮至少消掉一个三连；上限 = 格子数 * 等级数，防病态死循环
-  const maxRounds = SIDE * SIDE * cap
+  const maxRounds = n * n * cap
   while (guard++ < maxRounds) {
     let start = null
     // 找一个可合成的落点（该格非空、未满级、连通块>=3）
-    for (let r = 0; r < SIDE && !start; r++) {
-      for (let c = 0; c < SIDE && !start; c++) {
+    for (let r = 0; r < n && !start; r++) {
+      for (let c = 0; c < n && !start; c++) {
         const lv = grid[r][c]
         if (lv === EMPTY || lv >= cap) continue
         if (floodFill(grid, r, c, lv).length >= 3) start = { row: r, col: c }

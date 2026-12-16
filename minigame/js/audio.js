@@ -9,23 +9,25 @@ const SRC = {
   fail: 'audio/fail.wav',
   cop: 'audio/cop.wav',
   perfect: 'audio/perfect.wav',
-  fever: 'audio/fever.wav'
+  fever: 'audio/fever.wav',
+  merge: 'audio/merge.wav', // 合成专用：嗖～飞行吸入 + 果冻砸落点（主理人 2026-12-16 拍板）
+  tick: 'audio/tick.wav' // 时钟滴答：顾客盯梢 / 今晚最后10秒逐秒提醒
 }
 
 const ctxs = {}
 const broken = {}
 
-function play(name) {
+function play(name, volume) {
   if (broken[name] || !SRC[name]) return
   try {
     let c = ctxs[name]
     if (!c) {
       c = wx.createInnerAudioContext()
       c.src = SRC[name]
-      c.volume = 0.7
       c.onError = function () { broken[name] = true }
       ctxs[name] = c
     }
+    c.volume = typeof volume === 'number' ? volume : 0.7
     c.stop()
     c.play()
   } catch (e) {
@@ -59,55 +61,128 @@ function sizzleOff() {
 }
 
 // ============ 背景音乐（多场景切换：可爱日常 / 紧张交易 / 首页 / 烤肠） ============
+// 文件名统一用 ASCII：真机上中文路径可能加载失败，导致首页 BGM 切不过去
 const BGM_SRC = {
-  cute: { file: 'audio/bgm.mp3', vol: 0.15 },        // 可爱日常
-  trade: { file: 'audio/bgm_trade.mp3', vol: 0.16 }, // 紧张交易
-  home: { file: 'audio/首页.mp3', vol: 0.15 },       // 首页 BGM（mp3 版）
-  grill: { file: 'audio/烤肠.mp3', vol: 0.15 }       // 营业界面 BGM（mp3 版）
+  home: { file: 'audio/home.mp3', vol: 0.5 },        // 首页 BGM：主理人拍板 0.5
+  grill: { file: 'audio/grill.mp3', vol: 0.5 }       // 合成界面 BGM：同上 0.5
 }
+const BGM_MUTE_KEY = 'bgmMuted'
 const bgmCtxs = {}
-let bgmScene = 'cute'
+let bgmScene = 'grill' // 首屏即合成页，启动直接播烤肠 BGM，不再需要旧可爱日常 BGM
+let bgmPlaying = false
+let bgmMuted = false
+try { bgmMuted = !!wx.getStorageSync(BGM_MUTE_KEY) } catch (e) { bgmMuted = false }
+
+function applyBgmVolume(scene) {
+  const a = bgmCtxs[scene], cfg = BGM_SRC[scene]
+  if (!a || !cfg) return
+  try { a.volume = bgmMuted ? 0 : cfg.vol } catch (e) { /* 忽略 */ }
+}
 
 function ensureBgmScene(scene) {
-  if (bgmCtxs[scene]) return
+  if (bgmCtxs[scene]) {
+    applyBgmVolume(scene)
+    return bgmCtxs[scene]
+  }
   const cfg = BGM_SRC[scene]
-  if (!cfg) return
+  if (!cfg) return null
   try {
     const a = wx.createInnerAudioContext()
     a.src = cfg.file
     a.loop = true
-    a.volume = cfg.vol // 全局 BGM 调柔：不刺耳
+    a.volume = bgmMuted ? 0 : cfg.vol
     a.onError = function (e) {
-      console.warn(scene + ' bgm播放失败', e)
+      console.warn('[bgm] ' + scene + ' 播放失败', e)
       try { if (a.destroy) a.destroy() } catch (err) { /* 忽略 */ }
       bgmCtxs[scene] = null
+      if (bgmScene === scene) bgmPlaying = false
     }
     bgmCtxs[scene] = a
-  } catch (e) { /* 忽略 */ }
+    return a
+  } catch (e) {
+    console.warn('[bgm] 创建 ' + scene + ' 失败', e)
+    return null
+  }
+}
+
+// 切换场景：必须 stop 掉其它 BGM，真机上 pause 不保证旧曲真正退出
+function stopOtherBgm(scene) {
+  Object.keys(bgmCtxs).forEach(function (k) {
+    if (k === scene || !bgmCtxs[k]) return
+    try { bgmCtxs[k].stop() } catch (e) { /* 忽略 */ }
+  })
 }
 
 function setBgmScene(scene) {
-  if (!BGM_SRC[scene]) scene = 'cute'
+  if (!BGM_SRC[scene]) scene = 'grill'
   const prev = bgmScene
   bgmScene = scene
+  // leave 和 enter 可能连续调用同一场景；已在播就别二次重启
+  if (prev === scene && bgmPlaying) {
+    applyBgmVolume(scene)
+    return
+  }
   try {
-    if (prev !== scene && bgmCtxs[prev]) bgmCtxs[prev].pause()
-    ensureBgmScene(scene)
-    // 场景没变，但若处于暂停（如退后台回来）也要恢复播放
-    if (bgmCtxs[scene]) bgmCtxs[scene].play()
-  } catch (e) { /* 忽略 */ }
+    stopOtherBgm(scene)
+    const a = ensureBgmScene(scene)
+    if (!a) { bgmPlaying = false; return }
+    applyBgmVolume(scene)
+    a.stop()   // 从头播，避免回到首页还残留合成页的半段旋律
+    a.play()
+    bgmPlaying = true
+  } catch (e) {
+    bgmPlaying = false
+    console.warn('[bgm] 切换到 ' + scene + ' 失败', e)
+  }
 }
 
+// 启动/首次触摸重试：已在播就不要重启，否则每次点屏幕 BGM 都会从头开始
 function startBgm() {
+  const a = bgmCtxs[bgmScene]
+  if (a && bgmPlaying) {
+    applyBgmVolume(bgmScene)
+    return
+  }
   setBgmScene(bgmScene)
 }
 
 function pauseBgm() {
-  try { const a = bgmCtxs[bgmScene]; if (a) a.pause() } catch (e) { /* 忽略 */ }
+  try {
+    const a = bgmCtxs[bgmScene]
+    if (a) a.pause()
+    bgmPlaying = false
+  } catch (e) { /* 忽略 */ }
 }
 
 function resumeBgm() {
-  try { const a = bgmCtxs[bgmScene]; if (a) a.play() } catch (e) { /* 忽略 */ }
+  try {
+    const a = bgmCtxs[bgmScene]
+    if (a) {
+      applyBgmVolume(bgmScene)
+      a.play()
+      bgmPlaying = true
+    }
+  } catch (e) { /* 忽略 */ }
 }
 
-module.exports = { play, startBgm, pauseBgm, resumeBgm, setBgmScene, sizzleOn, sizzleOff }
+// BGM 静音开关：只静音背景音乐，不影响音效；偏好落存档，重进游戏仍保持
+function setBgmMuted(muted) {
+  bgmMuted = !!muted
+  Object.keys(bgmCtxs).forEach(function (k) { applyBgmVolume(k) })
+  try { wx.setStorageSync(BGM_MUTE_KEY, bgmMuted ? 1 : 0) } catch (e) { /* 忽略 */ }
+  return bgmMuted
+}
+
+function toggleBgmMute() {
+  return setBgmMuted(!bgmMuted)
+}
+
+function isBgmMuted() {
+  return bgmMuted
+}
+
+module.exports = {
+  play, startBgm, pauseBgm, resumeBgm, setBgmScene,
+  setBgmMuted, toggleBgmMute, isBgmMuted,
+  sizzleOn, sizzleOff
+}

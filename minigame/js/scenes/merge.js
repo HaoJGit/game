@@ -1,5 +1,5 @@
 'use strict'
-// 合成肠摊 · 纯合成版主场景（7x7 / 三合一 / 四方向连通 / 固定落点递归连锁）
+// 合成肠摊 · 纯合成版主场景（两关：4x4 练摊 / 7x7 夜市；三合一 / 四方向连通 / 固定落点连续合成）
 // 规则来源：GDD v2 第3章；布局与交互来源：design/ux/merge-ux-spec.md
 // 纯逻辑在 ../mergeLogic.js（已用 node 单测覆盖），本文件只负责渲染、动画、输入与辅助功能编排。
 
@@ -18,9 +18,25 @@ const INTERSTITIAL_UNIT_ID = 'adunit-37aae262001e1975'
 const SIM_AD_SECONDS = 3           // 无广告 ID 时的模拟倒计时秒数（主理人拍板：3秒）
 const AD_REWARD_CAP_PER_SKILL = 2  // 每功能每局广告补次上限（主理人拍板：最多补 2 次）
 const COIN_AD_REWARD = 50          // 金币旁「+」看广告领金币（主理人拍板 2026-12-14：一次 50，每局最多领 2 次；原 200 通胀过快）
-// 合成动画节奏（主理人 2026-12-14 拍板：再慢一点点，让每一跳看得清）
-const ANIM_PREPARE_SEC = 0.18       // 准备帧（原 0.14）
-const ANIM_STEP_SEC = 0.32          // 每一级合成（原 0.24）
+const REVIVE_TIME_BONUS = 180      // 失败复活（时间到）：看完广告追加 3 分钟（主理人 2026-12-16 拍板）
+const REVIVE_PER_RUN = 1           // 每局复活机会次数（主理人拍板：一次）
+// 合成动画节奏（主理人 2026-12-16 拍板：果冻回弹要明显，单步再放慢一点）
+const ANIM_PREPARE_SEC = 0.18       // 准备帧
+const ANIM_STEP_SEC = 0.38          // 每一级合成（原 0.32，拉长给回弹留时间）
+// 合成动效分段：前段把参与格吸向落点（磁铁感），后段落点升级并像果冻一样 duang 回弹
+const MERGE_ATTRACT_RATIO = 0.40    // 吸附段占比（原 0.55）；果冻段拉到 60%，回弹看得清
+const JELLY_DECAY = 2.6             // 回弹衰减（越小荡得越久）
+const JELLY_WAVES = 3               // 果冻晃动圈数（3π → 一个半来回）
+const JELLY_Y_AMP = 0.62            // 纵向拉伸/压扁峰值：1.62 ↔ 0.74
+const JELLY_X_AMP = 0.34            // 横向反相挤压：0.66 ↔ 1.14
+// 关卡开场「目标登场」动画（主理人 2026-12-16 拍板）：居中放大旋转 + 手指指向 → 缩回目标卡 → 游戏开始
+const INTRO_SHOW_SEC = 0.5          // 阶段1：目标图标居中放大登场
+const INTRO_POINT_SEC = 1.0         // 阶段2：旋转 + 手指指向 + 「这是目标」气泡
+const INTRO_FLY_SEC = 0.65          // 阶段3：旋转飞回落入选材料行的目标卡
+const INTRO_HOLD_SEC = 0.15         // 阶段4：果冻弹到静止即止，几乎不留白（弹完立刻进入淡出，不拖游戏）
+const INTRO_FADE_SEC = 0.18         // 阶段5：快速淡出，尽快把画面还给游戏
+const INTRO_TOTAL_SEC = INTRO_SHOW_SEC + INTRO_POINT_SEC + INTRO_FLY_SEC + INTRO_HOLD_SEC + INTRO_FADE_SEC
+const INTRO_LAND_SCALE = 0.30          // 飞回目标卡时的落点尺寸倍数（主理人拍板再缩小：0.62→0.46→0.30，约 38px 对齐目标卡香肠高度）
 
 // ============ 顾客抢货机制（用户拍板：纯捣乱，不给任何奖励） ============
 const CUSTOMER_MIN = 10            // 顾客到访最短间隔（秒）
@@ -29,6 +45,10 @@ const CUSTOMER_WAIT = 4            // 空盘（无可抢的肠）时的等待秒
 const CUSTOMER_BUBBLE_LIFE = 3.5   // 顾客气泡卡片显示秒数
 const MARK_CATCH_SECONDS = 8        // 「记住这根」倒计时秒数：期间化解则免抢
 const SKIP_FREE_USES = 2            // 免抢按钮每局免费次数；用完看广告+1
+// 免抢按钮「忽大忽小」呼吸：marked 态持续缩放脉动（主理人反馈原静态不醒目）。
+// 幅度 15%——按钮右端 357、栏右端 363，放大后不越栏；周期约 0.63s，明显但不晃眼。
+const SKIP_PULSE_SCALE = 0.15
+const SKIP_PULSE_SPEED = 10
 const CUSTOMER_AVATARS = ['👩', '🧑‍🎓', '🛵', '👨‍💻', '🧔', '👧', '👦', '👩‍🦰', '🧓', '👨‍🍳', '👩‍🔧', '🧑‍🌾']
 // 夜市唠嗑风搞笑骚话：可爱不刺眼、健康幽默，每次抢走随机抽一条
 const CUSTOMER_LINES = [
@@ -101,8 +121,8 @@ const SKILLS = {
 // 交换交互态：swapMode=是否处于选择态；swapFirst 为已选第一粒坐标 {row,col}
 const SWAP_EMPTY_TIP = '要选已经放下的肠哦，空格不能交换'
 
-// 合成奖励金币（下标=合成结果等级；L1=0 / L2=1 / … / L7=12）。连锁每一级都按结果等级给。
-// 2026-12-14 拍板压平：原 2/4/8/15/30/60（满连锁 119）通胀过快，改 1/2/3/5/8/12（满连锁 31）。
+// 合成奖励金币（下标=合成结果等级；L1=0 / L2=1 / … / L7=12）。连续合成的每一级都按结果等级给。
+// 2026-12-14 拍板压平：原 2/4/8/15/30/60 通胀过快，改 1/2/3/5/8/12。
 const COIN_REWARD = [0, 0, 1, 2, 3, 5, 8, 12]
 
 // 打乱漩涡特效时长（秒）：元素先旋转收拢到棋盘中心，再旋转四散回各自格子，替代原 0.4s 淡入「一闪」
@@ -141,13 +161,14 @@ const LEVEL_TINT = [null,
   '#f8ddd4', // L6 爆辣肠
   '#fff1bd'  // L7 传说肠
 ]
-// 四个辅助按钮的暖调同色温配色（视觉圣经第4节）：提示天蓝 / 打乱紫 / 撤回青绿 / 交换暖橙红
+// 四个辅助按钮配色（主理人 2026-12-16 拍板）：提示灰蓝 #788DA8、打乱薄荷绿 #6FC09F、
+// 撤回暖橙棕 #DF904D、交换珊瑚红 #F47467。原先整体转暖色/原色方案均已撤销。
 // 重开已删：返回主页再进来即可重开；原第4格改放「交换」（主理人 2026-12-14 拍板）
 const SKILL_COLORS = [
-  { fill: '#5fa8ee', dark: '#4a8ed0' }, // 提示（位置1）
-  { fill: '#8c6cff', dark: '#6f52d6' }, // 打乱（位置2）
-  { fill: '#40c4b5', dark: '#2ea395' }, // 撤回（位置3）
-  { fill: '#ff8a5a', dark: '#d96f22' }  // 交换（位置4，沿用原重开位的暖橙红）
+  { fill: '#788da8', dark: '#5c6f87' }, // 提示（位置1）：灰蓝 #788DA8
+  { fill: '#6fc09f', dark: '#599a7f' }, // 打乱（位置2）：薄荷绿 #6FC09F
+  { fill: '#df904d', dark: '#b2733e' }, // 撤回（位置3）：暖橙棕 #DF904D
+  { fill: '#f47467', dark: '#c35d52' }  // 交换（位置4）：珊瑚红 #F47467
 ]
 // 颜色随按钮走，不随位置走
 const SKILL_ORDER = ['hint', 'shuffle', 'undo', 'swap']
@@ -162,6 +183,11 @@ const FLOAT_COLORS = {
 }
 // 今晚时间：一局 = 一晚营业，倒计时秒数（主理人拍板：L7毕业目标需10分钟才够）
 const TIME_LIMIT = 600
+// 倒计时节点提醒：跨过 60/30/10s 时触发一次「时间放大」脉冲；≤10s 时文本持续忽大忽小晃动。
+// TIME_WARN_PULSE = 脉冲放大状态持续秒数（放大幅度随时间衰减）；TIME_WARN_SCALE = 放大峰值倍数。
+const TIME_WARN_MARKS = [60, 30, 10]
+const TIME_WARN_PULSE = 0.9
+const TIME_WARN_SCALE = 1.9
 
 function pad2(n) { return n < 10 ? '0' + n : '' + n }
 function fmtClock(sec) {
@@ -176,26 +202,41 @@ const GUIDE_KEY = 'merge_guide_seen_v6'
 // 注意：第2步=实操关(guideIdx===1)、第3步=演示(guideIdx===2) 有硬编码绑定，故购买步骤只能追加在末尾。
 const GUIDE_STEPS = [
   { text: '选下面的等级 → 点棋盘空格放下。', area: 'slots' },
-  { text: '放到亮格，做出横/竖/拐三种三连。结果留在最后落点，可连锁！', area: 'board' },
+  { text: '放到亮格，做出横/竖/拐三种三连。结果留在最后落点！', area: 'board' },
   { text: '顾客会「记住这根」：8 秒内用掉、打乱或点免抢，都能化解！', area: 'customer' },
   { text: '四个辅助键各2次，关键时候用。', area: 'skills' },
-  { text: 'L2/L3 右上角红色＋可花金币购买，补货不求人～', area: 'buy' }
+  { text: '点卡片右上角红色＋可花金币购买，缺材料就点它补货～', area: 'buy' }
 ]
 
 // 新手引导第2步「实操关」：三种四方向连通形状，必须逐个亲手做出来才过关。
-// 坐标均为 0..5 的 (row,col)；cells 为预置的两粒 L1，target 为玩家需投放第三粒 L1 的格子。
+// 坐标均为第一关 3×3 的 0..2 (row,col)；cells 为预置的两粒 L1，target 为玩家需投放第三粒 L1 的格子。
 // 三格经四方向 floodFill 连通成 3（斜角不算），投放后触发三合一成 L2。
 const PRACTICE_SHAPES = [
-  { name: '横着排', cells: [[2, 1], [2, 2]], target: [2, 3] },
-  { name: '竖着排', cells: [[1, 4], [2, 4]], target: [3, 4], bubbleBelow: true }, // 预置肠在目标格上方，小气泡改放下方免得压住图标
-  { name: '拐个弯', cells: [[4, 2], [5, 2]], target: [4, 1] }
+  { name: '横着排', cells: [[1, 0], [1, 1]], target: [1, 2] },
+  { name: '竖着排', cells: [[0, 1], [1, 1]], target: [2, 1], bubbleBelow: true }, // 预置肠在目标格上方，小气泡改放下方免得压住图标
+  { name: '拐个弯', cells: [[0, 0], [1, 0]], target: [0, 1], bubbleBelow: true }  // 目标贴顶行，气泡改放下方
 ]
 
-// 新手毕业卡文案：出师→封「肠神」→神也要交作业。
-// 「肠神」并入顶部称号；副文案单行玩梗、不和目标横幅重复；底部不再放小字（换行难看）。
+// 新手毕业卡文案（主理人 2026-12-16 拍板）：只留主标题 + 称号 + 开始吧；副文案与目标横幅两行已删。
 const GRAD_TITLE = '烤淀粉肠大师·人称肠神'
-const GRAD_SUB = '成了神，也得乖乖交作业'
-const GRAD_GOAL = '目标：合成 L7 传说肠！'
+
+// ============ 两关配置（主理人 2026-12-16 拍板）============
+// 第一关 = 新手练摊：4×4、只到 L3、顶部 3 张等级卡（L3 带★角标为目标）、完整体验（600s+顾客抢货）。
+// 第二关 = 正式夜市：现有一切规则（7×7、目标 L7、600s、顾客抢货），顶部 7 张等级卡（L7 带★角标为目标）。
+// 每次重新开局都从第一关开始；逻辑层按 grid.length 自适应边长。
+// 铁律：两关棋盘宽度都与其他模块（顾客栏/功能键/时间条）同宽 = 351、x=12。
+const LEVEL_CFG = {
+  1: {
+    label: '第一关 · 练摊', side: 4, maxLevel: 3, goalLevel: 3,
+    slotCount: 3, dropLimits: [0, Infinity, 1, 0], // L1 无限、L2 先给 1、L3 数量 0（只能靠合成）
+    timeLimit: TIME_LIMIT, customer: true, buyEnabled: true, buyLevels: [2] // 完整体验倒计时+顾客；只教 L2 购买
+  },
+  2: {
+    label: '第二关 · 夜市', side: 7, maxLevel: logic.MAX_LEVEL, goalLevel: 7,
+    slotCount: 7, dropLimits: DROP_LIMITS,
+    timeLimit: TIME_LIMIT, customer: true, buyEnabled: true, buyLevels: [2, 3]
+  }
+}
 
 // ============ 图片资源（透明贴纸 + 唯一夜市背景） ============
 // 用户拍板：不再做多皮肤换肤，只保留一张重新设计的夜市街景背景。
@@ -236,8 +277,39 @@ ensureImg('lv5', 'img/L5.png')
 ensureImg('lv6', 'img/L6.png')
 ensureImg('lv7', 'img/L7.png')
 ensureImg('nightBg', NIGHT_BG)
+ensureImg('pointHand', 'img/pointHand.png') // 开场「这是目标」指示手指（用户提供 PNG，128×128 透明）
 
 // 等比 contain 绘制贴纸；返回是否成功
+// 开场动画手指：手绘卡通「指点」手势（奶白填充 + 棕描边），局部原点在掌心，食指朝正上 -y
+function drawPointHand(ctx) {
+  ctx.save()
+  ctx.lineWidth = 2
+  ctx.strokeStyle = WARM.brown
+  // 食指：竖长圆角条，顶端圆
+  ui.fillRR(ctx, -8, -48, 16, 50, 8, '#fff1dc')
+  ui.strokeRR(ctx, -8, -48, 16, 50, 8, WARM.brown, 2)
+  // 其余三指蜷起（掌心上方三个小圆角，露出上半截）
+  ui.fillRR(ctx, -18, -13, 11, 22, 5, '#f6e3c8')
+  ui.strokeRR(ctx, -18, -13, 11, 22, 5, WARM.brown, 1.6)
+  ui.fillRR(ctx, -6, -15, 11, 22, 5, '#f6e3c8')
+  ui.strokeRR(ctx, -6, -15, 11, 22, 5, WARM.brown, 1.6)
+  ui.fillRR(ctx, 6, -13, 11, 22, 5, '#f6e3c8')
+  ui.strokeRR(ctx, 6, -13, 11, 22, 5, WARM.brown, 1.6)
+  // 拇指：掌心左侧斜贴
+  ctx.save()
+  ctx.translate(-17, 7); ctx.rotate(-0.95)
+  ui.fillRR(ctx, -6, -9, 12, 20, 6, '#f6e3c8')
+  ui.strokeRR(ctx, -6, -9, 12, 20, 6, WARM.brown, 1.6)
+  ctx.restore()
+  // 手掌（盖住食指根部，衔接自然）
+  ui.fillRR(ctx, -19, 2, 38, 30, 12, '#fff1dc')
+  ui.strokeRR(ctx, -19, 2, 38, 30, 12, WARM.brown, 2)
+  // 袖口
+  ui.fillRR(ctx, -21, 27, 42, 13, 5, '#ff9a4d')
+  ui.strokeRR(ctx, -21, 27, 42, 13, 5, WARM.brown, 2)
+  ctx.restore()
+}
+
 function drawSticker(ctx, key, x, y, w, h) {
   const im = getImg(key)
   if (!im) return false
@@ -424,18 +496,51 @@ const scene = {
   BUY_QTY_MAX: BUY_QTY_MAX, // 暴露单次购买上限供冒烟测试断言
   BUY_MAX_LEVEL: BUY_MAX_LEVEL, // 暴露可购买等级上限供冒烟测试断言
   GRAD_TITLE: GRAD_TITLE, // 暴露顶部称号（含「肠神」）供冒烟测试断言
-  GRAD_SUB: GRAD_SUB, // 暴露单行副文案供冒烟测试断言
-  GRAD_GOAL: GRAD_GOAL, // 暴露毕业卡目标文案供冒烟测试断言
   PRACTICE_SHAPES: PRACTICE_SHAPES, // 暴露实操形状表供冒烟测试断言
+  LEVEL_CFG: LEVEL_CFG, // 暴露两关配置供冒烟测试断言
+  level: 2,            // 当前关卡：1=练摊 3×3 / 2=夜市 7×7；enter 时按流程切回第一关
+  cfg: LEVEL_CFG[2],   // 当前关卡配置（resetRun 未调用时的兜底）
   practice: null, // 引导第2步实操关状态 { shape:0|1|2, done:[bool,bool,bool] }
   guideDemo: null, // 引导第3步顾客抢肠演示动画状态（纯表现层，不改真实棋盘）
   graduate: false, // 新手关毕业祝贺卡（5步引导走完后停留，点「开始吧」才开局）
+  intro: null, // 关卡开场目标登场动画状态 { t, lv }；动画期间冻结游戏，结束才真正开局
   runCounted: false, // 本局是否已计入「累计出摊局数」（中途退出/打烊结算共用，防重复）
+
+  // 统一开关卡入口：每次重新开局都从第一关（3×3）开始，通关后再进第二关（7×7）
+  startLevel(n) {
+    this.level = n
+    this.cfg = LEVEL_CFG[n] || LEVEL_CFG[2]
+    this.guideIdx = -1
+    this.practice = null
+    this.guideDemo = null
+    this.graduate = false
+    this.modal = null
+    this.buyPanel = null
+    this.buyDragging = false
+    this.adSim = null
+    this.intro = null
+    cancelAdReward()
+    this.buildLayout()
+    this.resetRun()
+    audio.setBgmScene('grill')
+    SM.G.showText(this.cfg.label + '：' + (n === 1 ? '做出 L3 生肠' : '目标 L7 传说肠'))
+  },
+
+  // 关卡开场「目标登场」动画：只在真正开局时触发（跳过引导/毕业开始吧/难度加大/再来一局）。
+  // 不塞进 startLevel 是为了不打断测试里直接切关的流程；动画期间冻结倒计时/顾客/合成/输入。
+  beginIntro() {
+    this.intro = { t: 0, lv: this.cfg.goalLevel, flyPlayed: false }
+    this.customer = null
+    this.stealAnim = null
+    audio.play('flip')
+  },
 
   enter() {
     audio.setBgmScene('grill')
     this.gt = 0
     preloadAds() // 提前创建激励视频/插屏实例并注册监听，避免 show 时才 new 引发视图层错误
+    this.level = 1 // 每次进入都从第一关开始
+    this.cfg = LEVEL_CFG[1]
     this.buildLayout()
     this.resetRun()
     let seen = false
@@ -443,11 +548,14 @@ const scene = {
     this.guideIdx = seen ? -1 : 0
     this.practice = null // 实操关状态：进第2步时由 startPractice 初始化
     this.graduate = false // 新手毕业卡：仅引导走完后出现
+    this.intro = null
     this.adSim = null
     this.modal = null
     this.buyPanel = null
     this.buyDragging = false
     cancelAdReward()
+    // 老玩家跳过引导 → 第一关直接开场播目标登场动画；新手走完引导后由毕业卡「开始吧」触发
+    if (seen) this.beginIntro()
   },
 
   leave() {
@@ -459,6 +567,7 @@ const scene = {
     this.customer = null // 清顾客气泡
     this.stealAnim = null // 清抢货手动画
     this.graduate = false
+    this.intro = null // 清开场动画
     this.buyPanel = null // 清批量购买面板
     this.buyDragging = false
     cancelAdReward()
@@ -473,9 +582,10 @@ const scene = {
   },
 
   resetRun() {
-    this.grid = logic.createGrid()
+    const cfg = this.cfg || LEVEL_CFG[2]
+    this.grid = logic.createGrid(cfg.side)
     this.selLevel = 1
-    currentRun.specialDropCounts = DROP_LIMITS.slice()
+    currentRun.specialDropCounts = cfg.dropLimits.slice()
     this.dropCounts = currentRun.specialDropCounts
     this.hintLeft = 2
     this.shuffleLeft = 2
@@ -487,7 +597,6 @@ const scene = {
     this.adUsed = {}
     this.placedCount = 0
     this.bestLevelThisRun = 1
-    this.bestChainThisRun = 0
     this.mergeCount = 0
     this.snapshots = []
     this.hint = null
@@ -498,14 +607,21 @@ const scene = {
     this.stallTipCount = 0
     this.runOver = false
     this.runCounted = false // 新的一局允许重新计一次出摊
+    this.reviveLeft = REVIVE_PER_RUN // 本局剩余复活机会（看广告复活：时间到+3分钟 / 满盘清十字）
+    this.revivePending = null   // 待复活的失败原因：'time' | 'full'，看广告前先记下，避免广告期状态变化
+    this.crossPick = false      // 满盘复活十字选择态
     this.buyPanel = null // 新局不残留购买面板
     this.buyDragging = false
-    // 今晚时间（一局=一晚营业）
-    this.tonightLeft = TIME_LIMIT
+    // 今晚时间：第一关纯教学无倒计时（0），第二关才按 600s 营业
+    this.tonightLeft = cfg.timeLimit
+    this.timeWarnPulse = 0        // 节点提醒放大脉冲剩余时长（60/30/10s 触发）
+    this.timeWarned = {}          // 各节点已提醒标记，跨过一次后不重复
+    this.timeShakeT = 0           // ≤10s 忽大忽小晃动的相位累积
+    this.tonightTickSec = null    // 今晚最后10秒逐秒滴答：已播到的整秒（10→9→…→1，每跨一秒响一次）
     this.runCoinsStart = store.state.mergeCoins // 本局开始时金币，用于结算展示本局赚多少
     // 顾客抢货状态
     this.customer = null
-    this.customerTimer = customerDelay() // 首次也按 10~30s 随机
+    this.customerTimer = cfg.customer ? customerDelay() : Infinity // 第一关不刷顾客，纯教合成
     this.customerT = 0
     this.customerShown = 0
     this.stealAnim = null // 抢货手动画
@@ -522,13 +638,14 @@ const scene = {
     this.oy = (rh - BH * this.s) / 2
     const L = { slots: [], cells: [], funcs: [] }
     // 顶部信息行：整体上移并加高（52/32 → 28/40），更贴近屏幕顶
-    // 顶部按钮左右对称：左侧「返回+帮助」等宽并排总宽54，与右侧「首页」54 一致 → 标题居中不偏
+    // 顶部按钮左右对称：左侧「返回+帮助」等宽并排总宽54，右侧「喇叭+首页」同样总宽54 → 标题居中不偏
     L.back = { x: 12, y: 28, w: 26, h: 40 }
     L.help = { x: 40, y: 28, w: 26, h: 40 }
-    L.home = { x: 307, y: 28, w: 54, h: 40 }
+    L.bgm = { x: 309, y: 28, w: 26, h: 40 } // 首页左侧：BGM 静音开关（只关背景音乐，不影响音效）
+    L.home = { x: 337, y: 28, w: 26, h: 40 }
     // 金币旁「+」：HUD 第四格右端，红底白＋，与 L2/L3 购买角标同款；点击看广告领 50 金币
     L.coinAddR = { x: 322, y: 84, w: 20, h: 20, r: 10, cx: 332, cy: 94 }
-    L.gradBtn = { x: BW / 2 - 80, y: 470, w: 160, h: 50 } // 毕业卡「开始吧」按钮
+    L.gradBtn = { x: BW / 2 - 80, y: 378, w: 160, h: 48 } // 毕业卡「开始吧」按钮（紧凑版：紧贴称号下方）
     // 垂直模块统一间距 GAP=6（主理人 2026-12-14 拍板「各模块距离一样」）：HUD 底112 → 选材料118 → 棋盘194 → 顾客栏551 → 时间条591 → 功能键619。
     // HUD(76..112) 与其上标题不动（受微信顶部胶囊安全区约束）；GAP 贯穿其下所有模块，底部留 8px。
     const GAP = 6
@@ -541,27 +658,49 @@ const scene = {
     L.buySlider = { x: PB.x + 30, y: PB.y + 160, w: PB.w - 60, h: 12 } // 可拖动滑块轨道
     L.buyMaxBtn = { x: PB.x + 24, y: PB.y + 186, w: PB.w - 48, h: 34 } // 一键「最多」按钮
     L.buyConfirm = { x: PB.x + 24, y: PB.y + 244, w: PB.w - 48, h: 38 } // 购买确认按钮
-    // 选材料行整体底板：HUD底112 + GAP6 = 118；托住 7 张等级格（上下各留8px 垂直居中）
-    L.dropPanel = { x: 10, y: 118, w: 355, h: 70 }
-    for (let i = 0; i < 7; i++) {
-      const lv = i + 1
-      const slot = { x: 14 + i * 50, y: 126, w: 46, h: 54 }
-      // L2/L3 购买＋：与功能按钮次数角标同款锚点——元素右上角顶点内缩3px，一半压在格上、一半探出格外
-      if (lv >= 2 && lv <= BUY_MAX_LEVEL) {
+    // 选材料行：铁律——两关整体都与棋盘/其他模块同宽同中心（x=12,w=351）。
+    // 底板拆成左右两个独立框（中间留 8px 间隙）：左边材料区棕边奶油底，右边目标区金色边框；不画箭头。
+    // dropPanel 仍保留为整体范围，供新手引导高亮使用。
+    const cfg = this.cfg || LEVEL_CFG[2]
+    L.dropPanel = { x: 12, y: 118, w: 351, h: 70 }
+    const addQty = function (slot) {
+      const qcx = slot.x + slot.w - 3, qcy = slot.y + slot.h - 3
+      slot.qtyR = { x: qcx - 9, y: qcy - 9, w: 18, h: 18, r: 9, cx: qcx, cy: qcy }
+    }
+    const addBuy = function (slot, lv) {
+      if (cfg.buyEnabled && (cfg.buyLevels || []).indexOf(lv) >= 0) {
         const cx = slot.x + slot.w - 3, cy = slot.y + 3
         slot.buyR = { x: cx - 7, y: cy - 7, w: 14, h: 14, r: 7, cx: cx, cy: cy }
       }
-      // 右下角剩余次数角标：与右上角购买＋同款圆形徽章，锚点在右下角顶点内缩3px，一半压格、一半探出格外
-      const qcx = slot.x + slot.w - 3, qcy = slot.y + slot.h - 3
-      slot.qtyR = { x: qcx - 9, y: qcy - 9, w: 18, h: 18, r: 9, cx: qcx, cy: qcy }
-      L.slots.push(slot)
     }
-    // 棋盘 7×7：选材料底188 + GAP6 = 194..545；格宽45/步进48(gap3)，7×7 共333²，起点(21,203) 上下左右各留9px 居中。
-    const N = logic.SIDE
-    L.board = { x: 12, y: 194, w: 351, h: 351 }
-    for (let r = 0; r < N; r++) {
-      L.cells[r] = []
-      for (let c = 0; c < N; c++) L.cells[r][c] = { x: 21 + 48 * c, y: 203 + 48 * r, w: 45, h: 45 }
+    // 回到最初：一整块白底 + 全部等级卡均匀铺满；目标卡不做特殊底色/边框，只靠右下角 ★ 角标表达
+    const slotW = cfg.slotCount === 3 ? 100 : 46
+    const slotGap = cfg.slotCount === 3 ? 16 : 4
+    const slotsW = cfg.slotCount * slotW + (cfg.slotCount - 1) * slotGap
+    const sx = L.dropPanel.x + (L.dropPanel.w - slotsW) / 2
+    for (let i = 0; i < cfg.slotCount; i++) {
+      const lv = i + 1
+      const slot = { x: sx + i * (slotW + slotGap), y: 126, w: slotW, h: 54, isGoal: lv === cfg.goalLevel }
+      addBuy(slot, lv)
+      addQty(slot)
+      L.slots.push(slot)
+      if (slot.isGoal) L.goalSlot = slot
+    }
+    // 棋盘：铁律——两关棋盘都与其他模块同宽同中心（x=12,w=351,y=194,h=351），内边距9。
+    // 第一关 4×4（格81/步进84/gap3），第二关 7×7（格45/步进48/gap3）。
+    const N = cfg.side
+    if (N === 4) {
+      L.board = { x: 12, y: 194, w: 351, h: 351 }
+      for (let r = 0; r < N; r++) {
+        L.cells[r] = []
+        for (let c = 0; c < N; c++) L.cells[r][c] = { x: 21 + 84 * c, y: 203 + 84 * r, w: 81, h: 81 }
+      }
+    } else {
+      L.board = { x: 12, y: 194, w: 351, h: 351 }
+      for (let r = 0; r < N; r++) {
+        L.cells[r] = []
+        for (let c = 0; c < N; c++) L.cells[r][c] = { x: 21 + 48 * c, y: 203 + 48 * r, w: 45, h: 45 }
+      }
     }
     // 常驻顾客栏：棋盘底545 + GAP6 = 551..585
     L.customerBar = { x: 12, y: 551, w: 351, h: 34 }
@@ -583,13 +722,13 @@ const scene = {
   },
 
   canDrop(lv) {
-    return lv >= 1 && lv <= logic.MAX_LEVEL && this.dropCounts[lv] > 0
+    return lv >= 1 && lv <= this.cfg.maxLevel && this.dropCounts[lv] > 0
   },
 
   // 当前仍有次数的可投放等级池（用于满盘判定 / 提示与打乱评分）。
   dropLevels() {
     const arr = []
-    for (let lv = 1; lv <= logic.MAX_LEVEL; lv++) if (this.canDrop(lv)) arr.push(lv)
+    for (let lv = 1; lv <= this.cfg.maxLevel; lv++) if (this.canDrop(lv)) arr.push(lv)
     return arr
   },
 
@@ -601,7 +740,6 @@ const scene = {
       dropCounts: this.dropCounts.slice(),
       placedCount: this.placedCount,
       bestLevelThisRun: this.bestLevelThisRun,
-      bestChainThisRun: this.bestChainThisRun,
       mergeCount: this.mergeCount
     })
     if (this.snapshots.length > 24) this.snapshots.shift()
@@ -610,6 +748,19 @@ const scene = {
   // ---------- 主循环 ----------
   update(dt) {
     this.gt += dt
+    // 关卡开场目标登场动画：动画期间冻结一切游戏逻辑，只推进动画本身；结束即真正开局
+    if (this.intro) {
+      const prevT = this.intro.t
+      this.intro.t += dt
+      // 飞回段起点播飞行吸入音效（与合成同款 merge.wav），只播一次
+      const flyAt = INTRO_SHOW_SEC + INTRO_POINT_SEC
+      if (!this.intro.flyPlayed && prevT < flyAt && this.intro.t >= flyAt) {
+        this.intro.flyPlayed = true
+        audio.play('merge')
+      }
+      if (this.intro.t >= INTRO_TOTAL_SEC) this.intro = null
+      return
+    }
     // 引导第2步实操关：进入即初始化局面（兼容 help 重看 / 直接置 guideIdx 的路径）
     if (this.guideIdx === 1 && !this.practice) this.startPractice()
     // 引导第3步演示：启动 + 推进顾客抢肠动画（纯表现层，不改真实棋盘）
@@ -665,10 +816,32 @@ const scene = {
       }
     }
     // 今晚时间：非弹窗/非广告/非引导/非毕业/非结束/非两类动画时推进；归零触发打烊结算
-    if (!this.modal && !this.buyPanel && !this.adSim && this.guideIdx < 0 && !this.graduate && !this.runOver && !this.anim && !this.stealAnim) {
+    if (this.cfg.timeLimit > 0 && !this.modal && !this.buyPanel && !this.adSim && this.guideIdx < 0 && !this.graduate && !this.runOver && !this.anim && !this.stealAnim) {
+      const before = this.tonightLeft
       this.tonightLeft = Math.max(0, this.tonightLeft - dt)
+      // 跨过 60/30/10s 节点：触发一次「时间放大」提醒（含音效），每节点每局只提醒一次
+      for (let i = 0; i < TIME_WARN_MARKS.length; i++) {
+        const mark = TIME_WARN_MARKS[i]
+        if (!this.timeWarned[mark] && before > mark && this.tonightLeft <= mark) {
+          this.timeWarned[mark] = true
+          this.timeWarnPulse = TIME_WARN_PULSE
+          audio.play('fever') // 节点提醒音（紧张感），与放大同步
+          if (mark === 10) this.tonightTickSec = 10 // 进入最后10秒：启动逐秒滴答（10→9→…）
+        }
+      }
+      // 最后10秒逐秒滴答：每跨一整秒响一声（9→8→…→1），与放大/晃动同步营造紧迫感
+      if (this.tonightTickSec != null && this.tonightLeft > 0 && this.tonightLeft <= 10) {
+        const tickSec = Math.ceil(this.tonightLeft)
+        if (tickSec < this.tonightTickSec) {
+          this.tonightTickSec = tickSec
+          audio.play('tick')
+        }
+      }
       if (this.tonightLeft <= 0) this.showRunResult('time')
     }
+    // 提醒动画计时：不受弹窗护栏影响，脉冲自然衰减、≤10s 晃动相位持续推进
+    if (this.timeWarnPulse > 0) this.timeWarnPulse = Math.max(0, this.timeWarnPulse - dt)
+    this.timeShakeT += dt
     // 顾客抢货计时
     this.updateCustomer(dt)
   },
@@ -680,6 +853,7 @@ const scene = {
   // ---------- 顾客抢货（节奏压力；被盯上后给化解窗口） ----------
   // 计时护栏：连锁动画、弹窗、引导、广告倒计时、本局结束期间一律暂停顾客计时。
   updateCustomer(dt) {
+    if (!this.cfg.customer) { this.customer = null; return } // 第一关纯教学，不刷顾客
     if (this.runOver) { this.customer = null; return }
     if (this.anim || this.stealAnim || this.modal || this.guideIdx >= 0 || this.graduate || this.adSim) return
 
@@ -705,6 +879,12 @@ const scene = {
       }
       C.t -= dt
       C.maxT = C.maxT || catchDelay()
+      // 时钟滴答：每跨过一整秒响一声（如 8→7→6…），与环形倒计时数字同步；兜底 tickSec 兼容旧状态
+      const sec = Math.ceil(C.t)
+      if (sec > 0 && sec < (C.tickSec == null ? Math.ceil(C.maxT) : C.tickSec)) {
+        C.tickSec = sec
+        audio.play('tick')
+      }
       if (C.t <= 0) { this.stealMarked(); return }
       return
     }
@@ -737,8 +917,8 @@ const scene = {
   // 所有等级 == lv 的格子坐标（保留：撤回/测试等仍用）
   cellsOfLevel(lv) {
     const arr = []
-    for (let r = 0; r < logic.SIDE; r++) {
-      for (let c = 0; c < logic.SIDE; c++) if (this.grid[r][c] === lv) arr.push({ row: r, col: c })
+    for (let r = 0; r < this.grid.length; r++) {
+      for (let c = 0; c < this.grid.length; c++) if (this.grid[r][c] === lv) arr.push({ row: r, col: c })
     }
     return arr
   },
@@ -746,8 +926,8 @@ const scene = {
   // 棋盘上所有「有肠」的格子（不限等级，L1~L7 一视同仁）
   occupiedCells() {
     const arr = []
-    for (let r = 0; r < logic.SIDE; r++) {
-      for (let c = 0; c < logic.SIDE; c++) {
+    for (let r = 0; r < this.grid.length; r++) {
+      for (let c = 0; c < this.grid.length; c++) {
         if (this.grid[r][c] !== logic.EMPTY) arr.push({ row: r, col: c })
       }
     }
@@ -781,7 +961,8 @@ const scene = {
       state: 'marked', level: this.grid[pick.row][pick.col], // level 仅作展示/动画贴纸，不再限制选格
       row: pick.row, col: pick.col,
       avatar: avatar || CUSTOMER_AVATARS[(Math.random() * CUSTOMER_AVATARS.length) | 0],
-      line: '他记住你这根了！', life: maxT, t: maxT, maxT: maxT
+      line: '他记住你这根了！', life: maxT, t: maxT, maxT: maxT,
+      tickSec: Math.ceil(maxT) // 时钟滴答：已播到的整秒；每跨一整秒响一次（见 updateCustomer）
     }
     audio.play('perfect')
     SM.G.showText('他记住你这根了——快用掉它，或点免抢')
@@ -849,8 +1030,8 @@ const scene = {
     const name = logic.LEVELS[step.to].name
     const cell = this.L.cells[step.row][step.col]
     this.addFloat(cell.x + cell.w / 2, cell.y - 2, name + '!', step.to >= 5 ? FLOAT_COLORS.high : FLOAT_COLORS.normal, step.to >= 5 ? 17 : 14)
-    if (step.to >= 5 || this.anim.idx > 1) audio.play('fever')
-    else audio.play('perfect')
+    // 合成主音：飞行吸入 + 果冻落点（连锁叠音已删，用户拍板：没必要）
+    audio.play('merge')
   },
 
   onResolveDone() {
@@ -858,7 +1039,6 @@ const scene = {
     if (this.guideIdx === 1 && this.practice) { this.onPracticeResolved(); return }
     const steps = this.animSteps || []
     if (steps.length > 0) {
-      this.bestChainThisRun = Math.max(this.bestChainThisRun, steps.length)
       const last = steps[steps.length - 1]
       const cell = this.L.cells[last.row][last.col]
       this.bestLevelThisRun = Math.max(this.bestLevelThisRun, last.to)
@@ -871,9 +1051,6 @@ const scene = {
         }
       }
       this.mergeCount += steps.length
-      if (steps.length >= 2) {
-        this.addFloat(cell.x + cell.w / 2, cell.y + 14, '连锁 x' + steps.length, FLOAT_COLORS.chain, 13)
-      }
       // 合成奖励金币：连锁每一级按结果等级给（顾客抢货 stealOne 不在此处，故不给金币）
       let coinGain = 0
       for (let i = 0; i < steps.length; i++) coinGain += COIN_REWARD[steps[i].to] || 0
@@ -892,6 +1069,15 @@ const scene = {
         if (used) this.resolveMark('merged')
       }
     }
+    // 关卡目标达成：第一关做出 L3 → 大师卡；第二关做出 L7 → 传说肠庆祝窗
+    if (steps.length) {
+      const last = steps[steps.length - 1]
+      if (last.to >= this.cfg.goalLevel) {
+        if (this.level === 1) this.openLevelClearModal()
+        else this.openGameClearModal()
+        return
+      }
+    }
     // 满盘处理
     if (logic.countEmpty(this.grid) === 0) {
       this.openFullBoardModal()
@@ -899,7 +1085,7 @@ const scene = {
     }
     // 空格充足但卡住：低频轻提示，不弹窗
     const levels = this.dropLevels()
-    if (!logic.hasAnyMergeMove(this.grid, levels, logic.MAX_LEVEL) && this.stallTipCount < 2) {
+    if (!logic.hasAnyMergeMove(this.grid, levels, this.cfg.maxLevel) && this.stallTipCount < 2) {
       this.stallTipCount++
       SM.G.showText('凑够三个同类就能升级，试试提示')
     }
@@ -913,7 +1099,7 @@ const scene = {
     if (isPractice) {
       const tg = PRACTICE_SHAPES[this.practice.shape].target
       const sim = this.grid[row][col] === logic.EMPTY
-        ? logic.simulatePlace(this.grid, row, col, 1, logic.MAX_LEVEL) : null
+        ? logic.simulatePlace(this.grid, row, col, 1, this.cfg.maxLevel) : null
       const hit = this.selLevel === 1 && row === tg[0] && col === tg[1] && sim && sim.mergeCnt > 0
       if (!hit) {
         this.setupPracticeShape() // 恢复当前形状预置局面（含 L1 选中 + 目标高亮）
@@ -942,7 +1128,7 @@ const scene = {
 
     // 先记录「投放瞬间」快照，再用 resolve 逐级收集合成后快照（等价于 logic.place 的 set+resolve）。
     const frames = [{ grid: logic.cloneGrid(this.grid), prepare: true }]
-    const steps = logic.resolve(this.grid, row, col, logic.MAX_LEVEL, (step) => {
+    const steps = logic.resolve(this.grid, row, col, this.cfg.maxLevel, (step) => {
       frames.push({ grid: logic.cloneGrid(this.grid), step: step })
     })
     this.animSteps = steps
@@ -966,7 +1152,7 @@ const scene = {
   setupPracticeShape() {
     if (!this.practice) return
     const cfg = PRACTICE_SHAPES[this.practice.shape]
-    this.grid = logic.createGrid()
+    this.grid = logic.createGrid(this.cfg.side)
     for (let i = 0; i < cfg.cells.length; i++) {
       this.grid[cfg.cells[i][0]][cfg.cells[i][1]] = 1
     }
@@ -993,7 +1179,7 @@ const scene = {
     }
     // 三种全做出来：结束实操关，棋盘恢复空盘，从第3步正常开始
     this.practice = null
-    this.grid = logic.createGrid()
+    this.grid = logic.createGrid(this.cfg.side)
     this.hint = null
     this.snapshots = []
     this.floats = []
@@ -1004,7 +1190,7 @@ const scene = {
   },
 
   // ---------- 金币购买投放物（仅 L2/L3） ----------
-  canBuy(lv) { return lv >= 2 && lv <= BUY_MAX_LEVEL },
+  canBuy(lv) { return (this.cfg.buyLevels || []).indexOf(lv) >= 0 },
 
   // 打开批量购买面板（数字键盘 + 滑块 + 一键最多），不占用通用弹窗，避免误触棋盘
   openBuyModal(lv) {
@@ -1140,10 +1326,10 @@ const scene = {
     const steps = []
     const gridRef = this.grid // 回调为普通函数，闭包捕获棋盘（避免 this 丢失）
     const collect = function (step) { frames.push({ grid: logic.cloneGrid(gridRef), step: step }) }
-    const s1 = logic.resolve(this.grid, a.row, a.col, logic.MAX_LEVEL, collect)
+    const s1 = logic.resolve(this.grid, a.row, a.col, this.cfg.maxLevel, collect)
     for (let i = 0; i < s1.length; i++) steps.push(s1[i])
     if (this.grid[row][col] !== logic.EMPTY) {
-      const s2 = logic.resolve(this.grid, row, col, logic.MAX_LEVEL, collect)
+      const s2 = logic.resolve(this.grid, row, col, this.cfg.maxLevel, collect)
       for (let i = 0; i < s2.length; i++) steps.push(s2[i])
     }
     this.animSteps = steps
@@ -1170,7 +1356,7 @@ const scene = {
   },
 
   doHint() {
-    const h = logic.findHint(this.grid, this.usableHintLevel(), logic.MAX_LEVEL)
+    const h = logic.findHint(this.grid, this.usableHintLevel(), this.cfg.maxLevel)
     if (!h || h.mergeCnt <= 0) {
       this.openModal({
         title: '暂时没有合成机会',
@@ -1194,7 +1380,7 @@ const scene = {
   },
 
   doShuffle() {
-    const s = logic.shuffleGrid(this.grid, this.usableHintLevel(), logic.MAX_LEVEL, 40)
+    const s = logic.shuffleGrid(this.grid, this.usableHintLevel(), this.cfg.maxLevel, 40)
     if (!s) { SM.G.showText('棋盘太空，先放几粒再打乱'); return } // 无效不扣次数
     // 打乱不可撤回：清空快照栈，杜绝用「撤回」回到打乱前的局面（主理人拍板）
     this.snapshots = []
@@ -1215,7 +1401,7 @@ const scene = {
     const steps = []
     const gridRef = this.grid
     const collect = function (step) { frames.push({ grid: logic.cloneGrid(gridRef), step: step }) }
-    const merged = logic.resolveAll(this.grid, logic.MAX_LEVEL, collect)
+    const merged = logic.resolveAll(this.grid, this.cfg.maxLevel, collect)
     for (let i = 0; i < merged.length; i++) steps.push(merged[i])
     this.animSteps = steps
     if (steps.length) {
@@ -1242,7 +1428,6 @@ const scene = {
     currentRun.specialDropCounts = this.dropCounts // 撤回也同步每局运行态
     this.placedCount = s.placedCount
     this.bestLevelThisRun = s.bestLevelThisRun
-    this.bestChainThisRun = s.bestChainThisRun // 本局连锁统计回退；历史纪录不动
     this.mergeCount = s.mergeCount
     this.undoLeft--
     this.hint = null
@@ -1278,7 +1463,7 @@ const scene = {
     const self = this
     if (this.runOver) return // 已结束本局，不再弹满盘窗
     const levels = this.dropLevels()
-    const hasMove = logic.hasAnyMergeMove(this.grid, levels, logic.MAX_LEVEL)
+    const hasMove = logic.hasAnyMergeMove(this.grid, levels, this.cfg.maxLevel)
     if (hasMove) {
       this.openModal({
         title: '棋盘满了',
@@ -1309,30 +1494,128 @@ const scene = {
   },
 
   showRunResult(reason) {
-    const self = this
     if (this.runOver) return // 防重复弹结算（时间归零/满盘/手动可能同帧触发）
     this.runOver = true // 标记本局结束，满盘不再重复弹窗
-    const earned = store.state.mergeCoins - (this.runCoinsStart || 0) // 本局赚的金币
     // 记录完成一局：累计局数 + 当日日历 +1（中途退出已在 leave 记过则跳过，不重复）
+    // 复活只是「本局续命」，不重置 runCounted，最终结束仍只记一次出摊。
     this.countRunOnce()
-    const isClosing = reason === 'time' // 今晚时间耗尽 → 打烊结算
-    const lines = [
-      '本局最高 ' + logic.LEVELS[this.bestLevelThisRun].name +
-        ' · 最大连锁 x' + this.bestChainThisRun,
-      '合成 ' + this.mergeCount + ' 次 · 本局赚 ' + earned + ' 金币',
-      '累计金币 ' + store.state.mergeCoins + ' · 留着补 L2/L3'
-    ]
-    // 换肤系统已删：打烊与满盘都回首页，不再有「去商店」入口
+    this.openRunResultModal(reason === 'time' ? 'time' : 'full')
+  },
+
+  // 失败结算弹窗：本局还有复活次数时，首位放「看广告复活」。
+  // reason='time' → 复活加 3 分钟；'full' → 复活进入十字清除选择态。
+  // 第一关通关：做出 L3 → 烤肠大师卡，唯一按钮「难度加大！」进第二关
+  openLevelClearModal() {
+    const self = this
+    this.runOver = true
     this.openModal({
-      title: isClosing ? '今晚打烊' : '本局纪录',
-      lines: lines,
-      buttons: ['再来一局', '回首页'],
+      title: '烤肠大师！',
+      lines: [
+        '你现在已经是烤肠大师了！',
+        '三粒淀粉粒，也能烤出三级生肠',
+        '不过夜市才刚开张，来点真的？'
+      ],
+      buttons: ['难度加大！'],
+      handlers: [function () { self.startLevel(2); self.beginIntro() }]
+    })
+    audio.play('fever')
+  },
+
+  // 第二关通关：L7 传说肠出炉，和第一关呼应形成通关闭环
+  openGameClearModal() {
+    const self = this
+    this.openModal({
+      title: '传说肠，出炉！',
+      lines: [
+        'L7 传说肠！整条街都闻到你家的香味',
+        '肠神名号，实至名归',
+        '收摊前还能继续营业'
+      ],
+      buttons: ['继续营业', '回首页'],
       handlers: [
-        // 再来一局 = 开新局，所有功能次数 / 广告补次全部重置
-        function () { self.resetRun(); SM.G.showText('新的一晚开张，次数已重置') },
+        function () { self.modal = null },
         function () { SM.G.go('menu') }
       ]
     })
+    audio.play('fever')
+  },
+
+  openRunResultModal(reason) {
+    const self = this
+    const earned = store.state.mergeCoins - (this.runCoinsStart || 0) // 本局赚的金币
+    const lines = [
+      '本局最高 ' + logic.LEVELS[this.bestLevelThisRun].name,
+      '合成 ' + this.mergeCount + ' 次 · 本局赚 ' + earned + ' 金币',
+      '累计金币 ' + store.state.mergeCoins + ' · 留着补 L2/L3'
+    ]
+    const buttons = [], handlers = []
+    // 保留既往拍板顺序：0=再来一局、1=回首页；复活机会追加在末尾，避免误点看广告
+    buttons.push('再来一局', '回首页')
+    handlers.push(
+      // 再来一局 = 回到第一关重新开局（主理人拍板：每次重新开局从第一关开始）
+      function () { self.startLevel(1); self.beginIntro() },
+      function () { SM.G.go('menu') }
+    )
+    if (this.reviveLeft > 0) {
+      lines.push('还有 ' + this.reviveLeft + ' 次看广告复活机会')
+      buttons.push('看广告复活')
+      handlers.push(function () { self.startReviveAd(reason) })
+    }
+    this.openModal({
+      title: reason === 'time' ? '今晚打烊' : '本局纪录',
+      lines: lines,
+      buttons: buttons,
+      handlers: handlers
+    })
+  },
+
+  // 看广告复活：走激励视频，看完按失败原因续命；没看完/失败则次数不扣、回到结算窗
+  startReviveAd(reason) {
+    const self = this
+    if (this.reviveLeft <= 0) return
+    this.revivePending = reason
+    const grant = function () {
+      self.adSim = null
+      self.reviveLeft--
+      self.runOver = false
+      self.crossPick = false
+      if (reason === 'time') {
+        // 时间到：加 3 分钟，并重新武装 60/30/10 提醒（否则复活后不再提醒）
+        self.tonightLeft = REVIVE_TIME_BONUS
+        self.timeWarned = {}
+        self.tonightTickSec = null
+        self.timeWarnPulse = 0
+        SM.G.showText('复活！今晚再加 3 分钟')
+      } else {
+        // 满盘：进入十字清除选择态，由玩家点选中心格
+        self.crossPick = true
+        SM.G.showText('点选一格，消除它所在的行和列')
+      }
+      audio.play('fever')
+    }
+    const fail = function () {
+      self.adSim = null
+      // 没看完/加载失败：次数不扣，回到结算弹窗
+      self.openRunResultModal(reason)
+    }
+    requestAdReward(grant, fail)
+    this.adSim = { t: hasRealAd() ? -1 : SIM_AD_SECONDS, skill: 'revive' }
+  },
+
+  // 满盘复活：以选中格为中心消除整行整列（十字，去重 13 格），腾出空间继续
+  doCrossRevive(row, col) {
+    for (let i = 0; i < this.grid.length; i++) {
+      this.grid[row][i] = logic.EMPTY
+      this.grid[i][col] = logic.EMPTY
+    }
+    this.crossPick = false
+    this.revivePending = null
+    this.snapshots = [] // 复活清除不可撤回
+    this.hint = null
+    const c = this.L.cells[row][col]
+    this.addFloat(c.x + c.w / 2, c.y + 8, '十字清空!', FLOAT_COLORS.chain, 14)
+    audio.play('cut')
+    SM.G.showText('腾出位置啦，继续出摊～')
   },
 
   // ---------- 广告补次 ----------
@@ -1497,6 +1780,9 @@ const scene = {
     // 且角标用不透明实底，避免和相邻格框重叠时透出框线看不清）
     this.renderMarkedCell(ctx)
 
+    // 满盘复活十字选择提示条（棋盘上方，明确告诉玩家点一格清整行整列）
+    if (this.crossPick) this.renderCrossPickTip(ctx)
+
     // 引导浮层
     if (this.guideIdx >= 0) this.renderGuide(ctx)
 
@@ -1509,9 +1795,124 @@ const scene = {
     // 批量购买面板（数字键盘 + 滑块 + 最多按钮）
     if (this.buyPanel) this.renderBuyPanel(ctx)
 
+    // 关卡开场目标登场动画（盖住游戏 UI，低于广告遮罩）
+    if (this.intro) this.renderIntro(ctx)
+
     // 广告遮罩（最高优先级）
     if (this.adSim) this.renderAdMask(ctx)
 
+    ctx.restore()
+  },
+
+  // 关卡开场目标登场动画：全屏暖遮罩 → 目标香肠居中放大 + 旋转 → 手指指向「这是目标」→ 缩回目标卡
+  renderIntro(ctx) {
+    const I = this.intro
+    if (!I) return
+    const t = I.t
+    const goal = this.L.goalSlot
+    // 展示白卡片：缩小后垂直居中于页面，卡内香肠/气泡/手指相对卡片中心定位，飞回终点（目标卡）不动
+    const CARD_W = 268, CARD_H = 250
+    const cardX = (BW - CARD_W) / 2
+    const cardY = (BH - CARD_H) / 2
+    const cardCX = BW / 2, cardCY = cardY + CARD_H / 2
+    // 终点 = 目标卡里常驻香肠的中心（r.y+1、高38 → 中心 r.y+20），不是卡片中心(r.y+27)，否则落点靠下 7px
+    const endX = goal ? goal.x + goal.w / 2 : BW / 2
+    const endY = goal ? goal.y + 20 : 140
+    const startX = cardCX, startY = cardCY + 34
+
+    ctx.save()
+    // 只在最后淡出段渐隐：果冻弹完 → 停留 HOLD 秒 → 才淡出（不再弹到一半就消失）
+    const fadeAlpha = t > INTRO_TOTAL_SEC - INTRO_FADE_SEC
+      ? Math.max(0, (INTRO_TOTAL_SEC - t) / INTRO_FADE_SEC) : 1
+    // 展示背景：白色圆角卡片（不再是全屏黑遮罩）。登场淡入，飞回时卡片淡出、图标飞出归位。
+    const cardAlpha = t < INTRO_SHOW_SEC + INTRO_POINT_SEC
+      ? Math.min(1, t / (INTRO_SHOW_SEC * 0.6))
+      : Math.max(0, 1 - (t - INTRO_SHOW_SEC - INTRO_POINT_SEC) / 0.25)
+    if (cardAlpha > 0) {
+      ctx.save()
+      ctx.globalAlpha = cardAlpha
+      // 卡片外的非卡片区域铺一层浅淡黑遮罩，聚焦白色卡片（主理人拍板：浅浅的，不用浓黑全屏遮罩）
+      ctx.fillStyle = 'rgba(30,20,12,0.26)'
+      ctx.fillRect(0, 0, BW, BH)
+      const card = { x: cardX, y: cardY, w: CARD_W, h: CARD_H }
+      ui.fillRR(ctx, card.x, card.y, card.w, card.h, 26, 'rgba(255,252,244,0.98)')
+      ui.strokeRR(ctx, card.x, card.y, card.w, card.h, 26, WARM.gold, 2.5)
+      ctx.restore()
+    }
+
+    let x = startX, y = startY, scale = 1, spin = 0, jellySx = 1, jellySy = 1
+    if (t < INTRO_SHOW_SEC) {
+      // 阶段1：从 0.5 放大到 1.35（带轻微过冲）
+      const u = t / INTRO_SHOW_SEC
+      scale = 0.5 + 0.85 * (1 - Math.pow(1 - u, 3))
+    } else if (t < INTRO_SHOW_SEC + INTRO_POINT_SEC) {
+      // 阶段2：稳定大尺寸 + 左右摆动旋转（像举着展示）；一个完整正弦周期，头尾都回正，飞回不跳变
+      scale = 1.35
+      const pu = (t - INTRO_SHOW_SEC) / INTRO_POINT_SEC
+      spin = Math.sin(pu * Math.PI * 2) * 0.24
+    } else {
+      // 阶段3：正立飞回目标卡（不旋转）→ 落点像果冻一样弹一下（与合成落点同款曲线）
+      const flyT = t - INTRO_SHOW_SEC - INTRO_POINT_SEC // 飞回开始后的时间（停留段继续增长，让果冻收敛到静止）
+      const flyDur = INTRO_FLY_SEC * 0.62 // 飞行段时长，其后为落点果冻
+      if (flyT < flyDur) {
+        // 飞行段：位移 + 缩小（不再旋转，主理人拍板飞回不要转；贴纸始终正立）
+        // easeOutCubic（1-(1-u)³）：恢复原来的飞回速度，起步快、末段缓，不再越飞越快
+        const u = Math.max(0, Math.min(1, flyT / flyDur))
+        const e = 1 - Math.pow(1 - u, 3)
+        x = startX + (endX - startX) * e
+        y = startY + (endY - startY) * e
+        scale = 1.35 + (INTRO_LAND_SCALE - 1.35) * e
+        spin = 0
+      } else {
+        // 果冻段：落点固定，纵向拉长/横向挤压反相，阻尼收敛（复用合成常量）
+        // ja 允许 >1，让回弹在停留段继续荡到完全静止，不定格在残留挤压态
+        x = endX
+        y = endY
+        scale = INTRO_LAND_SCALE
+        spin = 0
+        const ja = Math.min(1.6, (flyT - flyDur) / (INTRO_FLY_SEC - flyDur))
+        const jw = Math.exp(-JELLY_DECAY * ja) * Math.cos(ja * Math.PI * JELLY_WAVES)
+        jellySy = 1 + JELLY_Y_AMP * jw
+        jellySx = 1 - JELLY_X_AMP * jw
+      }
+    }
+
+    // 目标香肠贴纸：以自身中心为轴旋转 + 非等比缩放（落点果冻挤压），末尾随遮罩一起淡出
+    const size = 128 * scale
+    ctx.save()
+    ctx.globalAlpha = fadeAlpha
+    ctx.translate(x, y)
+    ctx.rotate(spin)
+    ctx.scale(jellySx, jellySy)
+    if (!drawSticker(ctx, 'lv' + I.lv, -size / 2, -size / 2, size, size)) {
+      ui.fillRR(ctx, -size / 2, -size / 2, size, size, 16, logic.LEVELS[I.lv].color)
+    }
+    ctx.restore()
+
+    // 阶段2：手绘手指从右下指向目标 + 「这是目标」气泡；阶段3 渐隐
+    const pointT = t - INTRO_SHOW_SEC
+    if (pointT > 0.12 && t < INTRO_SHOW_SEC + INTRO_POINT_SEC + INTRO_FLY_SEC * 0.55) {
+      const fade = t > INTRO_SHOW_SEC + INTRO_POINT_SEC
+        ? Math.max(0, 1 - (t - INTRO_SHOW_SEC - INTRO_POINT_SEC) / (INTRO_FLY_SEC * 0.55)) : 1
+      ctx.save()
+      ctx.globalAlpha = fade
+      // 气泡：卡片内上方（气泡底+尖角不遮挡香肠顶部）
+      const bw = 176, bh = 46, bx = cardCX - bw / 2, by = cardY + 14
+      ui.fillRR(ctx, bx, by, bw, bh, 16, '#fff6e8')
+      ui.strokeRR(ctx, bx, by, bw, bh, 16, WARM.gold, 2)
+      ui.text(ctx, '这是本关目标！', BW / 2, by + bh / 2, {
+        size: 17, weight: 'bold', color: WARM.brownDeep, align: 'center', baseline: 'middle'
+      })
+      // 气泡下方不再画三角箭头（主理人拍板：V 形箭头不要）
+      // 手指：用户提供的手指示 PNG（食指朝右上），从左下指向香肠；轻微上下点动
+      const bob = Math.sin(this.gt * 6) * 5
+      ctx.save()
+      ctx.translate(cardCX - 84 + bob, cardCY + 66)
+      ctx.rotate(-0.6)
+      if (!drawSticker(ctx, 'pointHand', -34, -34, 68, 68)) drawPointHand(ctx) // PNG 未加载时兜底手绘
+      ctx.restore()
+      ctx.restore()
+    }
     ctx.restore()
   },
 
@@ -1572,7 +1973,53 @@ const scene = {
     const b = this.L.back, hp = this.L.help, hm = this.L.home
     fatBtn(ctx, b.x, b.y, b.w, b.h, '#a5673f', WARM.brown, '‹', 22)
     fatBtn(ctx, hp.x, hp.y, hp.w, hp.h, 'rgba(165,103,63,0.9)', WARM.brown, '?', 18)
-    fatBtn(ctx, hm.x, hm.y, hm.w, hm.h, 'rgba(165,103,63,0.9)', WARM.brown, '首页', 14)
+    fatBtn(ctx, hm.x, hm.y, hm.w, hm.h, 'rgba(165,103,63,0.9)', WARM.brown, '', 12)
+    // 首页按钮：奶油色小房子图标，无深色描边
+    const hcx = hm.x + hm.w / 2, hcy = hm.y + hm.h / 2
+    ctx.save()
+    ctx.fillStyle = '#fff3e0'
+    ctx.beginPath()
+    ctx.moveTo(hcx - 7, hcy - 1)
+    ctx.lineTo(hcx, hcy - 7)
+    ctx.lineTo(hcx + 7, hcy - 1)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillRect(hcx - 6, hcy - 1, 12, 8)
+    ctx.fillStyle = '#a5673f' // 小门
+    ctx.fillRect(hcx - 2, hcy + 2, 4, 5)
+    ctx.restore()
+    // 首页左侧 BGM 开关：喇叭图标（无深色描边）；静音时压暗并画红斜杠；只静音背景音乐，音效仍保留
+    const bg = this.L.bgm
+    const muted = audio.isBgmMuted()
+    fatBtn(ctx, bg.x, bg.y, bg.w, bg.h,
+      muted ? '#7a4a2e' : 'rgba(165,103,63,0.9)', WARM.brown, '', 13)
+    const bcx = bg.x + bg.w / 2, bcy = bg.y + bg.h / 2
+    ctx.save()
+    ctx.fillStyle = '#fff3e0'
+    ctx.strokeStyle = '#fff3e0' // 声波也用奶油色，不要黑边
+    ctx.lineWidth = 2
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(bcx - 6, bcy - 2)
+    ctx.lineTo(bcx - 3, bcy - 2)
+    ctx.lineTo(bcx + 1, bcy - 6)
+    ctx.lineTo(bcx + 1, bcy + 6)
+    ctx.lineTo(bcx - 3, bcy + 2)
+    ctx.lineTo(bcx - 6, bcy + 2)
+    ctx.closePath()
+    ctx.fill()
+    if (muted) {
+      ctx.strokeStyle = '#ff6a5a'
+      ctx.lineWidth = 2.5
+      ctx.beginPath()
+      ctx.moveTo(bcx - 7, bcy + 7)
+      ctx.lineTo(bcx + 7, bcy - 7)
+      ctx.stroke()
+    } else {
+      ctx.beginPath(); ctx.arc(bcx + 1, bcy, 4, -0.8, 0.8); ctx.stroke()
+      ctx.beginPath(); ctx.arc(bcx + 1, bcy, 7, -0.8, 0.8); ctx.stroke()
+    }
+    ctx.restore()
     // 合成页标题：称号小牌在两行游戏名正上方（用户拍板：不要挤在一行），
     // 奶油底 + 金边 + 深棕字，和深色顶部形成对比，看得清也不抢主标题。
     const cx = BW / 2
@@ -1613,17 +2060,30 @@ const scene = {
     ui.fillRR(ctx, 12, 76, 351, 36, 18, 'rgba(74,43,23,0.82)')
     const cells = [
       '最高 L' + this.bestLevelThisRun,
-      '连锁 x' + this.bestChainThisRun,
-      '今晚 ' + fmtClock(this.tonightLeft == null ? TIME_LIMIT : this.tonightLeft),
+      this.cfg.timeLimit ? ('今晚 ' + fmtClock(this.tonightLeft == null ? this.cfg.timeLimit : this.tonightLeft)) : '练习中',
       '🪙 ' + store.state.mergeCoins
     ]
     for (let i = 0; i < cells.length; i++) {
-      const col = (i === 0 || i === 3) ? WARM.gold : (i === 2 ? WARM.amber : WARM.cream)
-      ui.text(ctx, cells[i], i === 3 ? 316 : (12 + 80 * i + 42), 94, {
-        size: i === 3 ? 12 : 13, weight: 'bold', color: col,
-        align: i === 3 ? 'right' : 'center', baseline: 'middle'
+      if (i === 1) continue // 时间格单独绘制：节点放大提醒 + ≤10s 忽大忽小晃动
+      const col = i === 2 ? WARM.gold : WARM.cream
+      ui.text(ctx, cells[i], i === 2 ? 316 : 54, 94, {
+        size: i === 2 ? 12 : 13, weight: 'bold', color: col,
+        align: i === 2 ? 'right' : 'center', baseline: 'middle'
       })
     }
+    // 时间格：跨过 60/30/10s 时脉冲放大（TIME_WARN_SCALE→1 衰减），最后 10s 持续忽大忽小晃动
+    const leftSec = this.tonightLeft == null ? TIME_LIMIT : this.tonightLeft
+    let timeSize = 13
+    if (this.timeWarnPulse > 0) {
+      timeSize *= 1 + (TIME_WARN_SCALE - 1) * (this.timeWarnPulse / TIME_WARN_PULSE)
+    }
+    if (leftSec > 0 && leftSec <= 10) {
+      timeSize *= 1 + 0.22 * Math.sin(this.timeShakeT * 11)
+    }
+    ui.text(ctx, cells[1], 195, 94, {
+      size: timeSize, weight: 'bold', color: WARM.amber,
+      align: 'center', baseline: 'middle'
+    })
     // 金币旁「+」：看广告领 50 金币（每局 2 次），与 L2/L3 购买角标同款红底白＋
     const ca = this.L.coinAddR
     ui.fillRR(ctx, ca.x, ca.y, ca.w, ca.h, ca.r, '#e0452f')
@@ -1631,11 +2091,12 @@ const scene = {
     ui.text(ctx, '+', ca.cx, ca.cy + 0.5, {
       size: 13, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
     })
-    // 今晚时间进度条：奶油槽 + 暖橙→金色渐变，随 tonightLeft 递减。与上方顾客栏留白，四个功能按钮已移到它下方。
+    // 时间进度条：第一关无倒计时画满格；第二关随 tonightLeft 递减
     const bar = this.L.timeBar
     const barX = bar.x, barY = bar.y, barW = bar.w, barH = bar.h
     ui.fillRR(ctx, barX, barY, barW, barH, barH / 2, 'rgba(255,243,224,0.75)')
-    const ratio = Math.max(0, Math.min(1, (this.tonightLeft == null ? TIME_LIMIT : this.tonightLeft) / TIME_LIMIT))
+    const tl = this.cfg.timeLimit
+    const ratio = tl ? Math.max(0, Math.min(1, (this.tonightLeft == null ? tl : this.tonightLeft) / tl)) : 1
     if (ratio > 0) {
       const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0)
       grad.addColorStop(0, WARM.orange)
@@ -1650,18 +2111,18 @@ const scene = {
   },
 
   renderDropBar(ctx) {
-    // 选材料行整体底板：奶油实底 + 深棕描边，七张等级卡统一托在面板上，不再和背景糊在一起
+    // 一整块奶油白底 + 深棕描边；所有等级卡统一普通样式，目标卡只靠右下角 ★ 角标表达（无金边/金底/目标文字）
     const dp = this.L.dropPanel
     ui.fillRR(ctx, dp.x, dp.y, dp.w, dp.h, 12, 'rgba(255,246,232,0.92)')
     ui.strokeRR(ctx, dp.x, dp.y, dp.w, dp.h, 12, 'rgba(122,63,34,0.45)', 1.5)
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < this.cfg.slotCount; i++) {
       const lv = i + 1
       const r = this.L.slots[i]
       const selected = this.selLevel === lv
       const usable = this.canDrop(lv)
       ctx.save()
       if (!usable) ctx.globalAlpha = 0.5
-      // 投放格用该等级专属淡彩底；选中态改为盖一层淡黑半透明遮罩（不再用硬黑框）
+      // 等级专属淡彩底；选中态盖淡黑半透明遮罩
       ui.fillRR(ctx, r.x, r.y, r.w, r.h, 10, LEVEL_TINT[lv])
       ui.strokeRR(ctx, r.x, r.y, r.w, r.h, 10, WARM.cardLine, 1)
       if (selected) ui.fillRR(ctx, r.x, r.y, r.w, r.h, 10, SEL_MASK)
@@ -1671,12 +2132,11 @@ const scene = {
       }
       ui.text(ctx, 'L' + lv, r.x + r.w / 2, r.y + 49, { size: 10, weight: 'bold', color: selected ? '#fff6e8' : 'rgba(122,63,34,0.7)', align: 'center', baseline: 'middle' })
       ctx.restore()
-      // 右下角数量角标：与购买＋同款探出式圆徽章（一半压格、一半探出格外），颜色沿用原数字角标配色
-      // L1 显示 ∞；L7 显示「目标」（只能合成、不能投放）；其余显示本局剩余次数，0 次灰化
-      const qty = lv === 7 ? '★' : (this.dropCounts[lv] === Infinity ? '∞' : String(this.dropCounts[lv]))
+      // 右下角数量角标：目标卡金色圆底 + ★（只靠合成获得）；其余 L1 显示 ∞、其它显示本局剩余次数（0 次灰化）
       const q = r.qtyR
       ui.fillRR(ctx, q.x, q.y, q.w, q.h, q.r,
-        lv === 7 ? '#c9973a' : (this.dropCounts[lv] === 0 ? '#a89a8a' : '#d2703a'))
+        r.isGoal ? '#c9973a' : (this.dropCounts[lv] === 0 ? '#a89a8a' : '#d2703a'))
+      const qty = r.isGoal ? '★' : (this.dropCounts[lv] === Infinity ? '∞' : String(this.dropCounts[lv]))
       ui.text(ctx, qty, q.cx, q.cy + 0.5, { size: 10, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle' })
       // L2/L3 购买＋：和功能按钮次数角标同锚点——红底圆形(r) + 白＋，一半探出格子外
       if (r.buyR) {
@@ -1700,7 +2160,6 @@ const scene = {
     const curFr = this.anim ? this.anim.frames[this.anim.idx] : null
     const step = curFr && curFr.step
     const a = this.anim ? this.anim.t / (curFr && curFr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC) : 0
-    const bounce = 1 + (step ? Math.sin(Math.min(1, a) * Math.PI) * 0.18 : 0)
 
     ctx.save()
     // 打乱漩涡特效：棋盘底板与格子边框保持静止，只有「肠」元素做两段运动——
@@ -1715,21 +2174,36 @@ const scene = {
     const p = swirling ? Math.min(1, 1 - this.shuffleT / SHUFFLE_DUR) : 0
     const gathering = swirling && p < 0.5
 
-    for (let r = 0; r < logic.SIDE; r++) {
-      for (let c = 0; c < logic.SIDE; c++) {
+    // ===== 合成动效：磁铁吸附 + 果冻回弹（与打乱漩涡互斥）=====
+    // step.cells 是合成前的连通块，dispGrid 是合成后的快照（落点已升级、其余格已清空）。
+    // 吸附段落点仍画旧级、参与格从各自格子飞向落点；果冻段落点画新级并阻尼回弹一下。
+    const merging = !!(step && !swirling && step.cells && step.cells.length > 1)
+    const attract = merging && a < MERGE_ATTRACT_RATIO
+    const jelly = merging && a >= MERGE_ATTRACT_RATIO
+    const ja = jelly ? Math.min(1, (a - MERGE_ATTRACT_RATIO) / (1 - MERGE_ATTRACT_RATIO)) : 0
+    // 果冻回弹：纵向拉长/压扁与横向挤压反相，像一块果冻被拍在案板上 duang 几下。
+    // ja=0 时约 1.62 高 × 0.66 宽（细长），半个周期后 0.74 高 × 1.14 宽（压扁），逐步收敛到 1。
+    const jellyWave = jelly ? Math.exp(-JELLY_DECAY * ja) * Math.cos(ja * Math.PI * JELLY_WAVES) : 0
+    const jellySy = jelly ? 1 + JELLY_Y_AMP * jellyWave : 1
+    const jellySx = jelly ? 1 - JELLY_X_AMP * jellyWave : 1
+
+    for (let r = 0; r < this.grid.length; r++) {
+      for (let c = 0; c < this.grid.length; c++) {
         const cell = L.cells[r][c]
         // 收拢阶段该格显示旧布局的棋子，散开阶段显示新布局（打乱结果）
         const lv = gathering && this.shuffleFrom ? this.shuffleFrom[r][c] : dispGrid[r][c]
         const isDrop = step && step.row === r && step.col === c
         const inComp = step && step.cells.some(function (p) { return p.row === r && p.col === c })
+        // 吸附段落点回退显示旧等级（还没升级）；参与格由下方飞行层统一绘制
+        const drawLv = (isDrop && attract && step) ? step.from : lv
+        const showStatic = drawLv !== logic.EMPTY && !(attract && inComp && !isDrop)
         // 格底全部实色不透明：空格略深奶油，有子格用该等级专属淡彩底，贴纸照常盖上
         ui.fillRR(ctx, cell.x, cell.y, cell.w, cell.h, 8,
           lv === logic.EMPTY ? '#f6e3c8' : LEVEL_TINT[lv])
         ui.strokeRR(ctx, cell.x, cell.y, cell.w, cell.h, 8,
           inComp ? MERGE_HL : '#b98a5e', inComp ? 3 : 1)
-        if (lv !== logic.EMPTY) {
-          let dw = cell.w - 4, dh = cell.h - 4
-          if (isDrop) { dw *= bounce; dh *= bounce }
+        if (showStatic) {
+          const dw = cell.w - 4, dh = cell.h - 4
           if (swirling) {
             // 两段漩涡：前段自转着收拢到中心（用旧布局位置），后段自转着散回新格。
             // 自转累计 2 整圈（末态 ang=4π 归零），贴纸正立落位。
@@ -1753,20 +2227,67 @@ const scene = {
             ctx.translate(gx, gy)
             ctx.rotate(ang)
             ctx.scale(gs, gs)
-            drawSticker(ctx, 'lv' + lv, -dw / 2, -dh / 2, dw, dh)
+            drawSticker(ctx, 'lv' + drawLv, -dw / 2, -dh / 2, dw, dh)
             ctx.restore()
+          } else if (isDrop && merging) {
+            // 落点：吸附段蓄力微胀；果冻段纵向拉长/横向挤压交替，以格子中心为轴
+            const cx = cell.x + cell.w / 2
+            const cy = cell.y + cell.h / 2
+            ctx.save()
+            ctx.translate(cx, cy)
+            if (attract) {
+              const sc = 1 + 0.10 * (a / MERGE_ATTRACT_RATIO)
+              ctx.scale(sc, sc)
+            } else {
+              ctx.scale(jellySx, jellySy)
+            }
+            drawSticker(ctx, 'lv' + drawLv, -dw / 2, -dh / 2, dw, dh)
+            ctx.restore()
+            // duang 冲击环：果冻段前一半从落点向外扩散，强化「砸下去」的力量感
+            if (jelly && ja < 0.5) {
+              const q = ja / 0.5
+              ctx.save()
+              ctx.globalAlpha = 0.8 * (1 - q) * (1 - q)
+              ctx.strokeStyle = '#ffd98a'
+              ctx.lineWidth = 3.5 * (1 - q) + 0.8
+              ctx.beginPath()
+              ctx.arc(cx, cy, cell.w * (0.34 + 0.58 * q), 0, TWO_PI)
+              ctx.stroke()
+              ctx.restore()
+            }
           } else {
-            drawSticker(ctx, 'lv' + lv, cell.x + 2, cell.y + 2, dw, dh)
+            drawSticker(ctx, 'lv' + drawLv, cell.x + 2, cell.y + 2, dw, dh)
           }
         }
       }
     }
+
+    // 吸附飞行层：参与格（除落点）加速飞向落点，越飞越小、越淡（磁铁吸入感）
+    if (attract) {
+      const drop = L.cells[step.row][step.col]
+      const ex = drop.x + drop.w / 2, ey = drop.y + drop.h / 2
+      const q = Math.min(1, a / MERGE_ATTRACT_RATIO)
+      const e = q * q                       // easeIn：起步慢、末尾加速汇入落点
+      const fs = 1 - 0.55 * e               // 缩小到 45%
+      ctx.save()
+      ctx.globalAlpha = 1 - 0.9 * e         // 淡出
+      for (let k = 0; k < step.cells.length; k++) {
+        const cp = step.cells[k]
+        if (cp.row === step.row && cp.col === step.col) continue
+        const fromCell = L.cells[cp.row][cp.col]
+        const sx = fromCell.x + fromCell.w / 2, sy = fromCell.y + fromCell.h / 2
+        const fx = sx + (ex - sx) * e, fy = sy + (ey - sy) * e
+        const fw = (fromCell.w - 4) * fs, fh = (fromCell.h - 4) * fs
+        drawSticker(ctx, 'lv' + step.from, fx - fw / 2, fy - fh / 2, fw, fh)
+      }
+      ctx.restore()
+    }
     ctx.restore()
-    // 交换选择态：第一粒套一圈暖金高亮环，明确告诉玩家「已选中，再选另一粒」
+    // 交换选择态：第一粒套暖金高亮环（主理人拍板去掉原深棕近黑内框，改暖色收边，不显黑框）
     if (this.swapFirst && !this.anim) {
       const f = L.cells[this.swapFirst.row][this.swapFirst.col]
       ui.strokeRR(ctx, f.x - 3, f.y - 3, f.w + 6, f.h + 6, 11, WARM.amber, 3)
-      ui.strokeRR(ctx, f.x - 1, f.y - 1, f.w + 2, f.h + 2, 9, WARM.brownDeep, 1)
+      ui.strokeRR(ctx, f.x - 1, f.y - 1, f.w + 2, f.h + 2, 9, WARM.orange, 1.5)
     }
   },
 
@@ -1854,7 +2375,8 @@ const scene = {
   // 玩家点任意处仍可跳过；演示按钮只切阶段，不扣真实免抢次数。
   startGuideDemo() {
     const pos = GUIDE_DEMO_CELLS[0]
-    this.guideDemo = { t: 0, round: 0, row: pos[0], col: pos[1], lv: 5, phase: 'warn', triedSkip: false }
+    this.guideDemo = { t: 0, round: 0, row: pos[0], col: pos[1], lv: 2, phase: 'warn', triedSkip: false,
+      tickSec: MARK_CATCH_SECONDS } // 滴答：已播到的视觉秒数（8→…→1，与真实局免抢同款）
   },
 
   updateGuideDemo(dt) {
@@ -1864,13 +2386,20 @@ const scene = {
     if (d.t >= GUIDE_DEMO_CYCLE) {
       d.t = 0
       d.triedSkip = false
+      d.tickSec = MARK_CATCH_SECONDS // 新一轮重置滴答起点，保证每轮 warn 都响
       d.round = (d.round + 1) % GUIDE_DEMO_CELLS.length
       const pos = GUIDE_DEMO_CELLS[d.round]
       d.row = pos[0]; d.col = pos[1]
-      d.lv = 3 + (d.round % 5) // L3~L7 轮流演示
+      d.lv = 2 // 用 L2 面糊演示「被记住→免抢」（不展示高级肠）
     }
     d.phase = d.t < GUIDE_DEMO_WARN_END ? 'warn'
       : d.t < GUIDE_DEMO_SAVE_END ? 'save' : 'steal'
+    // 时钟滴答：warn 阶段按压缩演示的视觉秒数（8→…→1）每跨一整秒响一声，与真实局免抢节奏一致
+    if (d.phase === 'warn') {
+      const ratio = Math.max(0, 1 - d.t / GUIDE_DEMO_WARN_END)
+      const sec = Math.max(1, Math.ceil(MARK_CATCH_SECONDS * ratio))
+      if (sec < d.tickSec) { d.tickSec = sec; audio.play('tick') }
+    }
   },
 
   renderGuideDemo(ctx) {
@@ -1943,9 +2472,16 @@ const scene = {
       ui.text(ctx, secs + 's', tx + tw + 12, ty + th / 2, {
         size: 12, weight: 'bold', color: '#b23a2b', align: 'center', baseline: 'middle'
       })
-      // 和真实局完全同位的免抢按钮 + 指引箭头（纯演示，点击只切到 save）
+      // 和真实局完全同位的免抢按钮 + 指引箭头（纯演示，点击只切到 save）；同步忽大忽小呼吸
       const b = this.L.skipBtn
+      const guidePulse = 1 + SKIP_PULSE_SCALE * Math.sin(this.timeShakeT * SKIP_PULSE_SPEED)
+      const gbcx = b.x + b.w / 2, gbcy = b.y + b.h / 2
+      ctx.save()
+      ctx.translate(gbcx, gbcy)
+      ctx.scale(guidePulse, guidePulse)
+      ctx.translate(-gbcx, -gbcy)
       fatBtn(ctx, b.x, b.y, b.w, b.h, GUIDE_RED, '#7a3f22', '免抢 ×' + SKIP_FREE_USES, 13, { color: '#fff' })
+      ctx.restore()
       ui.text(ctx, '点这！', b.x + b.w / 2, b.y - 9, {
         size: 11, weight: 'bold', color: '#c96a1c', align: 'center', baseline: 'middle'
       })
@@ -2026,7 +2562,7 @@ const scene = {
     if (!C) {
       // 无顾客：低存在感提示 + 小灯泡装饰（不刺眼）
       ui.text(ctx, '💡', textX + 8, bar.y + bar.h / 2, { size: 14, align: 'center', baseline: 'middle' })
-      ui.text(ctx, '夜市暂时安静…', textX + 24, bar.y + bar.h / 2, {
+      ui.text(ctx, this.cfg.customer ? '夜市暂时安静…' : '练习中：安心合成，没有顾客抢货', textX + 24, bar.y + bar.h / 2, {
         size: 12, color: 'rgba(122,63,34,0.55)', align: 'left', baseline: 'middle'
       })
       ctx.restore()
@@ -2057,13 +2593,21 @@ const scene = {
         size: 12, weight: 'bold', color: '#b23a2b', align: 'center', baseline: 'middle'
       })
       // 免抢按钮（红色，显示剩余次数；次数用尽仍显示但标注「广告+1」）
+      // 忽大忽小：绕按钮中心缩放脉动（SKIP_PULSE_SCALE 幅度），只在 marked 态显示期间呼吸
       const b = this.L.skipBtn
       const sk = this.skipLeft
       const usable = this.canStillUse('skip')
+      const skipPulse = 1 + SKIP_PULSE_SCALE * Math.sin(this.timeShakeT * SKIP_PULSE_SPEED)
+      const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2
+      ctx.save()
+      ctx.translate(bcx, bcy)
+      ctx.scale(skipPulse, skipPulse)
+      ctx.translate(-bcx, -bcy)
       fatBtn(ctx, b.x, b.y, b.w, b.h, usable ? '#e0452f' : '#c9bcb2', '#7a3f22',
         sk > 0 ? ('免抢 ×' + sk) : '免抢+1', 13, {
           color: usable ? '#fff' : '#6b6472'
         })
+      ctx.restore()
       ctx.restore()
       return
     }
@@ -2158,7 +2702,11 @@ const scene = {
     else if (st.area === 'skills') rect = { x: this.L.funcs[0].x, y: this.L.funcs[0].y, w: 351, h: this.L.funcs[0].h }
     else if (st.area === 'hud') rect = { x: 12, y: 76, w: 351, h: 36 }
     else if (st.area === 'customer') rect = this.L.customerBar // 第3步：圈住顾客栏，气泡落在栏上方不挡演示
-    else if (st.area === 'buy') rect = this.L.dropPanel // 第5步讲解 L2/L3 红色＋，圈住选材料行
+    else if (st.area === 'buy') {
+      // 第5步：聚焦到唯一可购买卡（第一关=L2）这张卡，红框圈出购买入口，让用户一眼看到在哪买
+      const buySlot = (this.L.slots || []).filter(function (s) { return !!s.buyR })[0]
+      rect = buySlot || this.L.dropPanel
+    }
     // 第2步实操关：气泡显示形状进度；底部不显示提示（避免误导「轻点继续」，也无需解释）
     const isPractice = this.guideIdx === 1 && !!this.practice
     // 第3步：气泡文案跟着演示阶段轮播，玩家停得越久看到的机制越完整
@@ -2179,15 +2727,15 @@ const scene = {
     // 柔和遮罩（保留背景氛围）
     ctx.fillStyle = 'rgba(74,43,23,0.58)'
     ctx.fillRect(0, 0, BW, BH)
-    // 金色光晕聚焦卡片
-    const glow = ctx.createRadialGradient(BW / 2, 250, 30, BW / 2, 250, 210)
+    // 金色光晕聚焦卡片（贴着卡片中心）
+    const glow = ctx.createRadialGradient(BW / 2, 331, 30, BW / 2, 331, 210)
     glow.addColorStop(0, 'rgba(255,217,122,0.45)')
     glow.addColorStop(1, 'rgba(255,217,122,0)')
     ctx.fillStyle = glow
-    ctx.fillRect(0, 40, BW, 420)
+    ctx.fillRect(0, 121, BW, 420)
 
-    // 主卡片：奶油底 + 深棕外描边 + 内侧金线（双层边框更精致）
-    const cx = 26, cy = 140, cw = BW - 52, ch = 412
+    // 主卡片：紧凑垂直居中（主理人 2026-12-16 拍板「出师卡太丑太散」）——缩短高度、内容聚拢，不留大片空白
+    const cx = 26, cy = 196, cw = BW - 52, ch = 270
     ui.fillRR(ctx, cx, cy, cw, ch, 26, WARM.cream)
     ui.strokeRR(ctx, cx, cy, cw, ch, 26, '#a5673f', 3.5)
     ui.strokeRR(ctx, cx + 6, cy + 6, cw - 12, ch - 12, 20, 'rgba(232,169,58,0.55)', 1.5)
@@ -2196,39 +2744,45 @@ const scene = {
     ui.text(ctx, '✦', cx + cw - 30, cy + 36, { size: 20, color: '#e8a93a', align: 'center', baseline: 'middle' })
 
     // 大师徽章：L7 皇冠黄金肠贴纸（缺图则用金色圆底 + 皇冠字形兜底）
-    const badgeY = cy + 20, badgeS = 92
+    const badgeS = 80, badgeY = cy + 16
     ctx.save()
     // 金色光晕底：真机 shadowBlur 会全屏染色，弃用 shadow 改画半透明金圆底
     ui.fillRR(ctx, BW / 2 - badgeS / 2 - 12, badgeY - 12, badgeS + 24, badgeS + 24, badgeS / 2 + 12, 'rgba(255,201,60,0.35)')
     if (!drawSticker(ctx, 'lv7', BW / 2 - badgeS / 2, badgeY, badgeS, badgeS)) {
-      ui.fillRR(ctx, BW / 2 - 46, badgeY, 92, 92, 46, WARM.gold)
-      ui.text(ctx, '★', BW / 2, badgeY + 60, { size: 54, weight: 'bold', color: WARM.brownDeep, align: 'center', baseline: 'middle' })
+      ui.fillRR(ctx, BW / 2 - 40, badgeY, 80, 80, 40, WARM.gold)
+      ui.text(ctx, '★', BW / 2, badgeY + 52, { size: 48, weight: 'bold', color: WARM.brownDeep, align: 'center', baseline: 'middle' })
     }
     ctx.restore()
 
-    // 主标题「出师啦！」——白字棕描边，稳稳的仪式感
-    fatTitle(ctx, '出师啦！', BW / 2, badgeY + badgeS + 36, 30)
-    // 称号行（含「肠神」，金色突出）——整行单行，不换行
-    fatTitle(ctx, GRAD_TITLE, BW / 2, badgeY + badgeS + 68, 19, '#ffcf5a')
-    // 副文案：单行玩梗，不和目标横幅重复
-    ui.text(ctx, GRAD_SUB, BW / 2, badgeY + badgeS + 96, {
-      size: 15, weight: 'bold', color: '#a5673f', align: 'center', baseline: 'middle', maxWidth: cw - 44
-    })
+    // 主标题「出师啦！」——白字棕描边（紧凑：徽章下 24px）
+    fatTitle(ctx, '出师啦！', BW / 2, badgeY + badgeS + 24, 30)
+    // 称号行（含「肠神」，金色突出）——整行单行，不换行（紧凑：主标题下 32px）
+    fatTitle(ctx, GRAD_TITLE, BW / 2, badgeY + badgeS + 56, 19, '#ffcf5a')
 
-    // ===== 视觉焦点：目标 L7 金色横幅（发光、深棕大字，单行）=====
-    const goalY = badgeY + badgeS + 116
-    const gw = cw - 44, gx = BW / 2 - gw / 2, gh = 50
-    // 金色横幅：外圈半透明底替代 shadow 光晕（真机 shadow 会全屏染色）
-    ui.fillRR(ctx, gx - 8, goalY - 8, gw + 16, gh + 16, 20, 'rgba(255,201,60,0.30)')
-    ui.fillRR(ctx, gx, goalY, gw, gh, 16, '#ffd97a')
-    ui.strokeRR(ctx, gx, goalY, gw, gh, 16, '#d2882b', 2.5)
-    ui.text(ctx, GRAD_GOAL, BW / 2, goalY + gh / 2 + 1, {
-      size: 21, weight: 'bold', color: '#8a3f12', align: 'center', baseline: 'middle', maxWidth: gw - 16
-    })
-
-    // 「开始吧」胖按钮（暖橙 + 深底边）——底部小字已删，版面更干净
+    // 「开始吧」胖按钮（暖橙 + 深底边）——紧贴称号下方，不再沉底留白
     const b = this.L.gradBtn
     fatBtn(ctx, b.x, b.y, b.w, b.h, '#ff8a3d', '#d96f22', '开始吧', 19)
+    ctx.restore()
+  },
+
+  // 满盘复活十字选择提示：棋盘中央醒目条 + 半透明压暗，强化「点一格清整行整列」的指引
+  renderCrossPickTip(ctx) {
+    const L = this.L
+    ctx.save()
+    ctx.fillStyle = 'rgba(20,12,8,0.42)'
+    ctx.fillRect(L.board.x, L.board.y, L.board.w, L.board.h)
+    const bw = Math.min(320, L.board.w - 24)
+    const bx = L.board.x + (L.board.w - bw) / 2
+    const by = L.board.y + L.board.h / 2 - 46
+    ui.fillRR(ctx, bx, by, bw, 92, 16, WARM.cream)
+    ui.strokeRR(ctx, bx, by, bw, 92, 16, '#e0452f', 3)
+    fatTitle(ctx, '复活 · 十字清除', L.board.x + L.board.w / 2, by + 26, 18, '#c0392b')
+    ui.text(ctx, '点选任意一格', L.board.x + L.board.w / 2, by + 52, {
+      size: 14, weight: 'bold', color: WARM.brown, align: 'center', baseline: 'middle'
+    })
+    ui.text(ctx, '清除它所在的行与列，腾出位置继续', L.board.x + L.board.w / 2, by + 72, {
+      size: 11, color: '#a5673f', align: 'center', baseline: 'middle'
+    })
     ctx.restore()
   },
 
@@ -2270,6 +2824,9 @@ const scene = {
     const lx = (x - this.ox) / this.s
     const ly = (y - this.oy) / this.s
 
+    // 0) 关卡开场目标登场动画：期间一切触摸吞掉，防止动画未播完就误投放
+    if (this.intro) return
+
     // 1) 广告遮罩：全部吞掉
     if (this.adSim) return
 
@@ -2283,13 +2840,23 @@ const scene = {
     // 3) 弹窗
     if (this.modal) { this.handleModalTouch(lx, ly); return }
 
+    // 3a) 满盘复活：十字选择态独占触摸，点棋盘任意格以其为中心清除整行整列
+    if (this.crossPick) {
+      for (let r = 0; r < this.grid.length; r++) {
+        for (let c = 0; c < this.grid.length; c++) {
+          if (ui.hit(this.L.cells[r][c], lx, ly)) { this.doCrossRevive(r, c); return }
+        }
+      }
+      return
+    }
+
     // 3) 毕业祝贺卡：只响应「开始吧」，其余触摸一律吞掉，防止误投放/误触功能键
     if (this.graduate) {
       if (ui.hit(this.L.gradBtn, lx, ly)) {
         this.graduate = false
         try { wx.setStorageSync(GUIDE_KEY, true) } catch (e) { /* 忽略 */ }
-        audio.play('flip')
         SM.G.showText('出师啦！你的夜市摊开张了')
+        this.beginIntro() // 引导结束 → 第一关正式开场
       }
       return
     }
@@ -2303,7 +2870,7 @@ const scene = {
         this.guideDemo = null
         this.practice = null
         if (hadPractice) {
-          this.grid = logic.createGrid()
+          this.grid = logic.createGrid(this.cfg.side)
           this.hint = null
           this.anim = null
           this.animSteps = []
@@ -2326,8 +2893,8 @@ const scene = {
         // 实操关：点任意处不推进；只接受棋盘投放（正确性拦截在 doDrop）
         if (!this.practice) this.startPractice()
         if (this.anim || this.shuffleT > 0 || this.stealAnim) return // 沿用现有动画输入锁
-        for (let r = 0; r < logic.SIDE; r++) {
-          for (let c = 0; c < logic.SIDE; c++) {
+        for (let r = 0; r < this.grid.length; r++) {
+          for (let c = 0; c < this.grid.length; c++) {
             if (ui.hit(this.L.cells[r][c], lx, ly)) { this.doDrop(r, c); return }
           }
         }
@@ -2356,22 +2923,23 @@ const scene = {
     if (ui.hit(this.L.coinAddR, lx, ly)) { this.openCoinAdModal(); return }
     // 6) 返回 / 首页 / 帮助（help 供玩家事后重放引导）
     if (ui.hit(this.L.back, lx, ly)) { this.askBack(); return }
+    if (ui.hit(this.L.bgm, lx, ly)) { audio.toggleBgmMute(); audio.play('flip'); return }
     if (ui.hit(this.L.home, lx, ly)) { SM.G.go('menu'); return }
     if (ui.hit(this.L.help, lx, ly)) { this.guideIdx = 0; return }
 
-    // 7) 投放栏：先判 L2/L3 红色「+」购买角标，再判整格选中投放
-    for (let i = 0; i < 7; i++) {
+    // 7) 投放栏：先判 L2/L3 红色「+」购买角标，再判整格选中投放（第一关只有 3 张且无购买）
+    for (let i = 0; i < this.cfg.slotCount; i++) {
       const slot = this.L.slots[i]
       const lv = i + 1
       if (slot.buyR && ui.hit(slot.buyR, lx, ly)) { this.openBuyModal(lv); return }
     }
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < this.cfg.slotCount; i++) {
       if (ui.hit(this.L.slots[i], lx, ly)) {
         const lv = i + 1
-        if (lv === 7) {
-          SM.G.showText('传说肠 L7 只能靠合成获得，不能直接投放')
+        if (lv === this.cfg.goalLevel && !this.canDrop(lv)) {
+          SM.G.showText(logic.LEVELS[lv].name + '只能靠合成获得，不能直接投放')
         } else if (!this.canDrop(lv)) {
-          SM.G.showText(logic.LEVELS[lv].name + '本局次数已用完，点右上角＋可购买')
+          SM.G.showText(logic.LEVELS[lv].name + '本局次数已用完' + (this.cfg.buyEnabled ? '，点右上角＋可购买' : ''))
         } else {
           this.selLevel = lv
           audio.play('flip')
@@ -2388,8 +2956,8 @@ const scene = {
       if (ui.hit(this.L.funcs[i], lx, ly)) { this.doSkill(SKILL_ORDER[i]); return }
     }
     // 10) 棋盘：交换选择态优先，点两粒肠互换；否则正常投放
-    for (let r = 0; r < logic.SIDE; r++) {
-      for (let c = 0; c < logic.SIDE; c++) {
+    for (let r = 0; r < this.grid.length; r++) {
+      for (let c = 0; c < this.grid.length; c++) {
         if (ui.hit(this.L.cells[r][c], lx, ly)) {
           if (this.swapMode) this.pickSwapCell(r, c)
           else this.doDrop(r, c)

@@ -1,5 +1,5 @@
 'use strict'
-// 首页（用户拍板）：标题 + 金币称号条 + 合成图鉴 + 出摊日历 + 继续合成入口。
+// 首页（用户拍板）：标题 + 金币称号条 + 合成图鉴 + 出摊日历 + 开始摆摊入口。
 // 不再承载旧经营/债务剧情。换肤系统已删除。场景名保持 'menu'，供其它场景返回。
 
 const SM = require('../scene.js')
@@ -99,15 +99,9 @@ const scene = {
     // ===== 出摊日历卡 =====
     y = this.renderCalendar(ctx, w, pad, y)
 
-    // 继续合成主按钮
+    // 开始摆摊主按钮（主理人 2026-12-16 拍板：文案从「继续合成」改为「开始摆摊」）
     const bw = w - pad * 2
-    L.merge = fatBtn(ctx, pad, y, bw, 50, '#40c4b5', '#2ea395', '继续合成', 18)
-    y += 50 + 12
-
-    // 小字提示
-    ui.text(ctx, '合成赚金币 · L2/L3 补货 · 目标 L7', w / 2, Math.min(y, h - 14), {
-      size: 12, color: 'rgba(255,243,224,0.9)', align: 'center', baseline: 'middle'
-    })
+    L.merge = fatBtn(ctx, pad, y, bw, 50, '#40c4b5', '#2ea395', '开始摆摊', 18)
   },
 
   // 合成图鉴：L1~L7 七格，点亮等级名 + 等级色；未点亮灰「?」；L7 目标金色描边

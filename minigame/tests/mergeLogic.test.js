@@ -158,5 +158,32 @@ function eq(name, a, b) { ok(name + ' (' + JSON.stringify(a) + ' == ' + JSON.str
   ok('存在合成机会', L.hasAnyMergeMove(g, [1, 2], L.MAX_LEVEL))
 }
 
+// 10) 可变边长：第一关 3×3 + 上限 L3
+{
+  const g3 = L.createGrid(3)
+  eq('3×3 边长', g3.length, 3)
+  eq('3×3 初始空格数', L.countEmpty(g3), 9)
+  g3[1][0] = 1; g3[1][1] = 1
+  const r = L.place(g3, 1, 2, 1, 3)
+  ok('3×3 三合一发生', r.steps.length === 1)
+  eq('3×3 落点升 L2', g3[1][2], 2)
+  eq('3×3 其余清空', g3[1][0], 0)
+  const g3b = L.createGrid(3)
+  g3b[0][0] = 3; g3b[0][1] = 3
+  const rb = L.place(g3b, 0, 2, 3, 3)
+  eq('3×3 maxLevel=3 无合成步骤', rb.steps.length, 0)
+  eq('3×3 maxLevel=3 不突破', g3b[0][2], 3)
+  eq('3×3 越界判定', L.inBounds(3, 0, g3b), false)
+  const g3c = L.createGrid(3)
+  g3c[0][0] = 1; g3c[0][1] = 1; g3c[1][0] = 1
+  ok('3×3 全盘消解有步骤', L.resolveAll(g3c, 3).length >= 1)
+  const g3d = L.createGrid(3)
+  g3d[0][0] = 1; g3d[1][1] = 2; g3d[2][2] = 1
+  const sh = L.shuffleGrid(g3d, 1, 3, 20)
+  ok('3×3 洗牌返回 3×3 网格', !!sh && sh.length === 3 && sh[0].length === 3)
+  eq('3×3 洗牌多重集守恒', [].concat.apply([], sh).sort().join(','),
+    [].concat.apply([], g3d).sort().join(','))
+}
+
 console.log('\n结果: PASS=' + pass + ' FAIL=' + fail)
 process.exit(fail ? 1 : 0)

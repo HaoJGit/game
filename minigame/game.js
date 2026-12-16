@@ -4,15 +4,8 @@
 // 初始化画布、主循环、全局触摸分发、场景管理
 
 const SceneManager = require('./js/scene.js')
+// 包体瘦身：仅注册可达场景。启动直接进 merge，merge→menu→titleShop→menu。
 require('./js/scenes/menu.js')
-require('./js/scenes/game.js')
-require('./js/scenes/settle.js')
-require('./js/scenes/exchange.js')
-require('./js/scenes/prologue.js')
-require('./js/scenes/shop.js')
-require('./js/scenes/collection.js')
-require('./js/scenes/event.js')
-require('./js/scenes/debtcall.js')
 require('./js/scenes/merge.js')
 require('./js/scenes/titleShop.js')
 

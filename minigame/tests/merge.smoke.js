@@ -2,7 +2,17 @@
 // 运行时冒烟测试：mock wx + canvas，跑通场景全流程，捕捉运行时异常。
 let errors = []
 function guard(label, fn) {
-  try { fn(); console.log('  OK  ' + label) }
+  // 每个守卫独立跑在第二关 7×7；涉及第一关的守卫会自己调用 startLevel(1)。
+  // 避免上一守卫点过「再来一局」后把 level 留在第一关，污染后续 7×7 坐标断言。
+  try {
+    if (typeof scene !== 'undefined' && scene.LEVEL_CFG) {
+      scene.level = 2
+      scene.cfg = scene.LEVEL_CFG[2]
+      scene.buildLayout()
+    }
+    fn()
+    console.log('  OK  ' + label)
+  }
   catch (e) { errors.push(label + ': ' + e.stack); console.log('  ERR ' + label + ' -> ' + e.message) }
 }
 
@@ -15,7 +25,7 @@ function fakeCtx() {
     measureText: function (s) { return { width: String(s).length * 8 } },
     canvas: { width: 750, height: 1334 }
   }
-  const noop = ['save', 'restore', 'translate', 'scale', 'fillRect', 'clearRect', 'beginPath',
+  const noop = ['save', 'restore', 'translate', 'scale', 'rotate', 'fillRect', 'strokeRect', 'clearRect', 'beginPath',
     'moveTo', 'lineTo', 'arc', 'arcTo', 'ellipse', 'closePath', 'fill', 'stroke', 'fillText',
     'strokeText', 'drawImage', 'clip', 'setTransform']
   noop.forEach(function (k) { c[k] = function () {} })
@@ -49,6 +59,9 @@ SM.setEnv(G)
 const scene = require('../js/scenes/merge.js')
 const store = require('../js/store.js')
 const ctx = fakeCtx()
+// 开场目标登场动画只在专门守卫里启用；其余守卫默认禁用，避免 enter/切关触发后冻结游戏污染断言
+const realBeginIntro = scene.beginIntro
+scene.beginIntro = function () {}
 const L = require('../js/mergeLogic.js')
 const ML = L // mergeLogic 别名，避免被场景 L.cells 等局部变量遮蔽
 
@@ -78,7 +91,13 @@ function completePractice() {
 }
 
 console.log('== 冒烟测试 ==')
-guard('enter + 初始渲染', function () { scene.enter({}); scene.render(ctx) })
+// 冒烟主体沿用第二关 7×7 规则（测试用 tapCell 坐标均以 7×7 为准）；两关切换另有专门守卫覆盖。
+guard('enter + 初始渲染', function () {
+  scene.enter({})
+  scene.startLevel(2)
+  scene.guideIdx = -1
+  scene.render(ctx)
+})
 
 // 投放三连：在 (2,1)(2,3) 放 L1，再在 (2,2) 放 L1 触发合成
 guard('投放 (2,1)', function () { scene.selLevel = 1; tapCell(2, 1); advance(1) })
@@ -143,6 +162,38 @@ guard('首页按钮 → 回 menu', function () {
   const hm = scene.L.home
   scene.up(hm.x + hm.w / 2, hm.y + hm.h / 2)
   if (goTarget !== 'menu') throw new Error('应跳转 menu，实际 ' + goTarget)
+})
+guard('合成页 BGM 喇叭图标按钮：首页左侧点击切换，不跳场景', function () {
+  const audio = require('../js/audio.js')
+  const mergeSrc = require('fs').readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (mergeSrc.indexOf('ctx.arc(bcx + 1, bcy, 4') < 0)
+    throw new Error('BGM 按钮应画小一号的喇叭声波图标，不再是文字')
+  if (mergeSrc.indexOf('ctx.moveTo(hcx - 7, hcy - 1)') < 0)
+    throw new Error('首页按钮应画小一号的小房子图标，不再是文字')
+  const iconSeg = mergeSrc.slice(mergeSrc.indexOf('const bg = this.L.bgm'), mergeSrc.indexOf('// 合成页标题'))
+  if (iconSeg.indexOf("ctx.strokeStyle = '#4a2b17'") >= 0 || iconSeg.indexOf('ctx.fill()\n    ctx.stroke()') >= 0)
+    throw new Error('喇叭图标不应有深色/黑色描边')
+  scene.guideIdx = -1; scene.modal = null; scene.graduate = false; scene.adSim = null
+  scene.buyPanel = null; scene.anim = null; scene.shuffleT = 0; scene.stealAnim = null
+  scene.buildLayout()
+  const bg = scene.L.bgm, hm = scene.L.home
+  if (!bg) throw new Error('缺 BGM 静音按钮布局')
+  if (bg.x + bg.w > hm.x || bg.y !== hm.y || bg.h !== hm.h)
+    throw new Error('BGM 按钮应在首页按钮左侧且同高，不重叠')
+  const leftW = scene.L.help.x + scene.L.help.w - scene.L.back.x
+  const rightW = hm.x + hm.w - bg.x
+  if (leftW !== rightW) throw new Error('左右按钮组应等宽，实际 ' + leftW + '/' + rightW)
+  const gapCenter = (scene.L.help.x + scene.L.help.w + bg.x) / 2
+  if (Math.abs(gapCenter - G.W / 2) > 1) throw new Error('左右等宽后标题区应居中，实际中心 ' + gapCenter)
+  goTarget = null
+  const before = audio.isBgmMuted()
+  scene.up(bg.x + bg.w / 2, bg.y + bg.h / 2)
+  if (audio.isBgmMuted() === before) throw new Error('点击应切换 BGM 静音状态')
+  if (goTarget !== null) throw new Error('点 BGM 按钮不应跳首页')
+  scene.render(ctx) // 覆盖静音态斜杠绘制
+  scene.up(bg.x + bg.w / 2, bg.y + bg.h / 2)
+  if (audio.isBgmMuted() !== before) throw new Error('再次点击应恢复原状态')
+  audio.setBgmMuted(before)
 })
 G.go = savedGo
 guard('帮助重看引导 + 跳过', function () {
@@ -497,6 +548,18 @@ guard('辅助按钮：纯功能名 + 右上角独立红角标', function () {
   scene.buildLayout()
   scene.resetRun()
   scene.guideIdx = -1
+  // 配色（主理人 2026-12-16 拍板）：提示灰蓝 #788DA8、打乱薄荷绿 #6FC09F、撤回暖橙棕 #DF904D、交换珊瑚红 #F47467
+  const fsWarm = require('fs')
+  const srcWarm = fsWarm.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  const segWarm = srcWarm.slice(srcWarm.indexOf('const SKILL_COLORS'), srcWarm.indexOf('const SKILL_ORDER'))
+  ;['#788da8', '#6fc09f', '#df904d', '#f47467'].forEach(function (c) {
+    if (segWarm.indexOf(c) < 0) throw new Error('按钮配色缺 ' + c)
+  })
+  // 顺序：提示灰蓝 / 打乱薄荷绿 / 撤回暖橙棕 / 交换珊瑚红
+  const orderWarm = segWarm.match(/fill: '#[0-9a-f]{6}'/g) || []
+  const expectWarm = ["fill: '#788da8'", "fill: '#6fc09f'", "fill: '#df904d'", "fill: '#f47467'"]
+  if (orderWarm.length !== 4 || expectWarm.some(function (v, i) { return orderWarm[i] !== v }))
+    throw new Error('按钮配色顺序应为 灰蓝/薄荷绿/暖橙棕/珊瑚红，实际 ' + JSON.stringify(orderWarm))
   const names = ['提示', '打乱', '撤回', '交换']
   // 抓取 renderSkillBar 经 ui.text→fillText 绘制的文字
   const texts = []
@@ -521,6 +584,11 @@ guard('辅助按钮：纯功能名 + 右上角独立红角标', function () {
     if (Math.abs(r.badge.cx - (r.x + r.w - 3)) > 0.01 || Math.abs(r.badge.cy - (r.y + 3)) > 0.01)
       throw new Error('角标应紧贴按钮右上角，实际 ' + JSON.stringify(r.badge))
   }
+  // 交换选中态高亮环去黑框（主理人拍板）：内圈由深棕近黑改暖橙，不得再用 brownDeep 收边
+  const swapHLstart = srcWarm.indexOf('// 交换选择态：第一粒')
+  const swapHL = srcWarm.slice(swapHLstart, srcWarm.indexOf('renderStealHand(ctx', swapHLstart))
+  if (swapHL.indexOf('WARM.orange') < 0 || swapHL.indexOf('WARM.brownDeep') >= 0)
+    throw new Error('交换选中高亮环不应有深棕近黑内框，应用暖色收边')
 })
 guard('今晚时间：随时间递减（非护栏态）', function () {
   scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.adSim = null
@@ -603,6 +671,12 @@ guard('指引：5步结构（末步讲金币购买），开头点明目标L7，�
   if (seg.indexOf('L7 传说肠') >= 0 || seg.indexOf('目标') >= 0) throw new Error('第1步不应再讲目标（留给毕业卡重点突出）')
   if (seg.indexOf('买') < 0 || seg.indexOf('＋可花金币购买') < 0) throw new Error('引导缺金币购买讲解')
   if (seg.indexOf("area: 'buy'") < 0) throw new Error('购买讲解缺 buy 高亮区')
+  // 购买引导强化（主理人拍板）：聚焦可购买卡这张卡，文案明确「点卡片右上角」；不加手指
+  if (src.indexOf('点卡片右上角红色＋可花金币购买') < 0) throw new Error('购买引导文案应明确点右上角＋')
+  const rg = src.slice(src.indexOf('renderGuide(ctx) {'), src.indexOf('renderGraduate(ctx) {'))
+  if (rg.indexOf("filter(function (s) { return !!s.buyR })") < 0) throw new Error('购买引导高亮应聚焦可购买卡')
+  if (rg.indexOf("drawSticker(ctx, 'pointHand'") >= 0)
+    throw new Error('新手引导不应加手指（主理人已撤）')
   // 「结果留在最后落点」只应出现在第2步那一条，不能单独成步
   const mergeHit = (seg.match(/结果留在最后落点/g) || []).length
   if (mergeHit !== 1) throw new Error('合成结果说明应只在第2步出现1次，实际 ' + mergeHit)
@@ -745,7 +819,7 @@ guard('G1：menu 单按钮 G.go 目标（merge）', function () {
   const ctx2 = Object.create(ctx)
   ctx2.fillText = function () {}
   menu.render(ctx2)
-  if (!menu.L.merge || menu.L.shop) throw new Error('menu 应只有继续合成一个按钮')
+  if (!menu.L.merge || menu.L.shop) throw new Error('menu 应只有开始摆摊一个按钮')
   const targets = []
   const g = SM.G; const oldGo = g.go; g.go = function (n) { targets.push(n) }
   menu.down(menu.L.merge.x + 5, menu.L.merge.y + 5); menu.up(menu.L.merge.x + 5, menu.L.merge.y + 5)
@@ -813,10 +887,11 @@ guard('实操①：推进到第2步时初始化 practice 状态机', function ()
 })
 
 guard('实操②：三种预置局面正确且目标格四方向连通成3', function () {
+  // 第一关 4×4：三种形状坐标全部落在 0..2（仍在棋盘内）
   const specs = [
-    { cells: [[2, 1], [2, 2]], target: [2, 3] },
-    { cells: [[1, 4], [2, 4]], target: [3, 4] },
-    { cells: [[4, 2], [5, 2]], target: [4, 1] }
+    { cells: [[1, 0], [1, 1]], target: [1, 2] },
+    { cells: [[0, 1], [1, 1]], target: [2, 1] },
+    { cells: [[0, 0], [1, 0]], target: [0, 1] }
   ]
   for (let s = 0; s < 3; s++) {
     scene.practice.shape = s
@@ -915,13 +990,14 @@ guard('本轮⑦：顶部行 + 功能按钮移到最下方，角标锚点跟随'
   const Lay = scene.L
   if (Lay.back.y !== 28 || Lay.back.h !== 40) throw new Error('顶部返回行应 y=28 h=40')
   if (Lay.home.y !== 28 || Lay.home.h !== 40) throw new Error('顶部首页行应 y=28 h=40')
-  // 顶部左右对称：左组(返回+帮助)总宽 == 首页宽，且标题中心落在两栏之间的中点（左右偏移≤2px）
+  // 顶部左右对称：左组(返回+帮助)总宽 == 右组(喇叭+首页)总宽，且标题中心落在两栏之间的中点
   const leftRight = Math.max(Lay.back.x + Lay.back.w, Lay.help.x + Lay.help.w)
   const leftWidth = leftRight - Math.min(Lay.back.x, Lay.help.x)
-  const homeWidth = Lay.home.w
-  if (Math.abs(leftWidth - homeWidth) > 1)
-    throw new Error('左组宽' + leftWidth + ' 应等于首页宽' + homeWidth)
-  const gapCenter = (leftRight + Lay.home.x) / 2
+  const rightLeft = Math.min(Lay.bgm.x, Lay.home.x)
+  const rightWidth = Math.max(Lay.bgm.x + Lay.bgm.w, Lay.home.x + Lay.home.w) - rightLeft
+  if (Math.abs(leftWidth - rightWidth) > 1)
+    throw new Error('左组宽' + leftWidth + ' 应等于右组宽' + rightWidth)
+  const gapCenter = (leftRight + rightLeft) / 2
   if (Math.abs(gapCenter - 375 / 2) > 2)
     throw new Error('标题中心应居中：栏间中点' + gapCenter + ' 屏中' + 375 / 2)
   if (!Lay.dropPanel || Lay.dropPanel.h < 56) throw new Error('选材料行缺整体背景')
@@ -999,13 +1075,13 @@ guard('本轮⑪：合成飘字深色字 + 奶油描边，不再与背景重叠'
     throw new Error('合成飘字仍是旧的黄色')
 })
 
-guard('本轮⑫：毕业卡幽默文案 + 提示 L7 目标', function () {
+guard('本轮⑫：毕业卡只留称号，副文案与目标横幅两行已删', function () {
   if (scene.GRAD_TITLE.indexOf('肠神') < 0 || scene.GRAD_TITLE.indexOf('烤淀粉肠大师') < 0)
     throw new Error('顶部称号应含「烤淀粉肠大师·人称肠神」: ' + scene.GRAD_TITLE)
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  if (src.indexOf('成了神，也得乖乖交作业') < 0 || src.indexOf('L7 传说肠') < 0)
-    throw new Error('毕业卡副文案未用幽默语气提示 L7')
+  if (src.indexOf('先从小的练手') >= 0 || src.indexOf('第一关：做出 L3 生肠') >= 0)
+    throw new Error('毕业卡副文案/目标横幅两行应已删除')
 })
 
 guard('本轮⑬：功能按钮顺序 提示/打乱/撤回/交换（重开已删）', function () {
@@ -1080,6 +1156,8 @@ guard('本轮⑮：引导第3步「记住这根」三段演示（纯表现层，
   scene.update(0.05); scene.render(ctx)
   if (!scene.guideDemo) throw new Error('第3步应启动演示动画')
   if (scene.guideDemo.phase !== 'warn') throw new Error('演示应从 warn 阶段开始')
+  // 演示用 L2 面糊「被记住」，不展示高级肠（初始与循环都固定 L2）
+  if (scene.guideDemo.lv !== 2) throw new Error('演示应用 L2 面糊，实际 L' + scene.guideDemo.lv)
   // 气泡必须落在顾客栏上方，否则会盖住「倒计时 + 免抢按钮」的演示
   if (!scene.guideSkipR || scene.guideSkipR.y + 30 > scene.L.customerBar.y)
     throw new Error('第3步引导气泡盖住了顾客栏演示')
@@ -1095,6 +1173,7 @@ guard('本轮⑮：引导第3步「记住这根」三段演示（纯表现层，
   if (store.state.mergeCoins !== coinsBefore) throw new Error('演示动画严禁改动金币')
   if (scene.skipLeft !== skipBefore) throw new Error('演示动画严禁改动真实免抢次数')
   if (scene.guideDemo.round < 1) throw new Error('演示动画应循环换位置')
+  if (scene.guideDemo.lv !== 2) throw new Error('循环演示也应固定 L2 面糊，实际 L' + scene.guideDemo.lv)
 
   // 亲手点演示里的「免抢」：切到 save、记住 triedSkip，但不扣真实次数、不动真实顾客
   scene.resetRun(); scene.modal = null; scene.guideIdx = 2; scene.guideDemo = null
@@ -1108,25 +1187,25 @@ guard('本轮⑮：引导第3步「记住这根」三段演示（纯表现层，
   scene.guideIdx = -1; scene.guideDemo = null
 })
 
-guard('本轮⑯：毕业卡重设计——称号含肠神 + 单行 + 删底部小字 + 目标焦点', function () {
+guard('本轮⑯：毕业卡只留称号 + 主标题 + 开始吧（副文案/目标两行已删）', function () {
   if (scene.GRAD_TITLE !== '烤淀粉肠大师·人称肠神')
     throw new Error('顶部称号应含「肠神」: ' + scene.GRAD_TITLE)
-  if (scene.GRAD_SUB !== '成了神，也得乖乖交作业')
-    throw new Error('副文案不符: ' + scene.GRAD_SUB)
-  if (scene.GRAD_GOAL !== '目标：合成 L7 传说肠！')
-    throw new Error('目标文案不符: ' + scene.GRAD_GOAL)
+  if (scene.GRAD_SUB || scene.GRAD_GOAL)
+    throw new Error('GRAD_SUB / GRAD_GOAL 常量应已删除')
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
   // 旧底部小字常量与其换行绘制必须彻底删除
   if (src.indexOf('GRAD_TEXT') >= 0) throw new Error('底部小字常量 GRAD_TEXT 未删')
   if (src.indexOf('wrapLines(ctx, GRAD_') >= 0) throw new Error('毕业卡仍在换行绘制文字')
-  // 称号用金色；目标横幅存在、发光金底、字号大于副文案
+  // 称号用金色，副文案与目标横幅两行不再绘制
   if (src.indexOf("fatTitle(ctx, GRAD_TITLE") < 0) throw new Error('称号未走 fatTitle 单行绘制')
   if (src.indexOf("'#ffcf5a'") < 0) throw new Error('称号缺金色')
-  const goalSeg = src.slice(src.indexOf('ui.text(ctx, GRAD_GOAL'), src.indexOf('ui.text(ctx, GRAD_GOAL') + 220)
-  const goalSize = parseInt(goalSeg.match(/size:\s*(\d+)/)[1], 10)
-  if (goalSize < 20) throw new Error('目标横幅字号过小: ' + goalSize)
-  if (src.indexOf("'#ffd97a'") < 0) throw new Error('目标横幅缺金色底')
+  if (src.indexOf('GRAD_SUB') >= 0 || src.indexOf('GRAD_GOAL') >= 0)
+    throw new Error('毕业卡不应再引用副文案/目标横幅')
+  if (src.indexOf("fatTitle(ctx, '出师啦！'") < 0) throw new Error('缺主标题「出师啦！」')
+  // 出师卡紧凑居中（主理人拍板）：卡片高度收到 270、垂直居中，按钮紧贴称号不再沉底留白
+  if (src.indexOf('cy = 196, cw = BW - 52, ch = 270') < 0) throw new Error('出师卡应紧凑居中（高度 270）')
+  if (src.indexOf('y: 378, w: 160, h: 48') < 0) throw new Error('开始吧按钮应上移紧贴称号')
   scene.graduate = true; scene.render(ctx); scene.graduate = false
 })
 
@@ -1377,11 +1456,11 @@ guard('本轮㉓-6：首页图鉴+日历卡布局（单行不换行 / 称号入�
   ctx2.fillText = function () {}
   menu.render(ctx2)
   if (!menu.L.titleBtn) throw new Error('首页缺称号铺入口')
-  if (!menu.L.merge) throw new Error('首页缺继续合成按钮')
+  if (!menu.L.merge) throw new Error('首页缺开始摆摊按钮')
   if (menu.L.shop) throw new Error('旧皮肤铺入口不应残留')
   if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页应有图鉴+日历两张卡')
   // 主按钮在屏幕内
-  if (menu.L.merge.y + menu.L.merge.h > 667) throw new Error('继续合成按钮溢出屏幕')
+  if (menu.L.merge.y + menu.L.merge.h > 667) throw new Error('开始摆摊按钮溢出屏幕')
   // 源码：称号入口跳 titleShop，且无换行绘制（wrapLines）在图鉴/日历里
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
@@ -1579,11 +1658,11 @@ guard('交换广告补次：免费2次用尽后看2次广告各+1，第三次被
   if (scene.modal) throw new Error('第三次广告应被上限拦住')
   scene.render(ctx)
 })
-guard('合成动画节奏放慢：准备帧0.18s / 每步0.32s', function () {
+guard('合成动画节奏：准备帧0.18s / 每步0.38s（果冻回弹留足时间）', function () {
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  if (src.indexOf('const ANIM_PREPARE_SEC = 0.18') < 0) throw new Error('准备帧时长未放慢')
-  if (src.indexOf('const ANIM_STEP_SEC = 0.32') < 0) throw new Error('逐级动画时长未放慢')
+  if (src.indexOf('const ANIM_PREPARE_SEC = 0.18') < 0) throw new Error('准备帧时长错误')
+  if (src.indexOf('const ANIM_STEP_SEC = 0.38') < 0) throw new Error('逐级动画时长未放慢到 0.38s')
   if (src.indexOf('fr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC') < 0)
     throw new Error('update 未使用新动画节奏')
   if (src.indexOf('curFr && curFr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC') < 0)
@@ -1765,8 +1844,8 @@ guard('等级卡右下角数字角标：改成+同款探出式圆徽章、颜色
   const seg = src.slice(src.indexOf('renderDropBar(ctx) {'), src.indexOf('renderBoard(ctx) {'))
   if (seg.indexOf('ui.fillRR(ctx, q.x, q.y, q.w, q.h, q.r,') < 0)
     throw new Error('数字角标应画成圆形徽章')
-  if (seg.indexOf("lv === 7 ? '#c9973a' : (this.dropCounts[lv] === 0 ? '#a89a8a' : '#d2703a')") < 0)
-    throw new Error('应沿用原数字角标配色（金/灰/棕橙）')
+  if (seg.indexOf("r.isGoal ? '#c9973a' : (this.dropCounts[lv] === 0 ? '#a89a8a' : '#d2703a')") < 0)
+    throw new Error('应沿用原数字角标配色（目标金/灰/棕橙）')
   const restoreIdx = seg.indexOf('ctx.restore()')
   const qtyIdx = seg.indexOf('ui.fillRR(ctx, q.x, q.y')
   if (!(restoreIdx >= 0 && restoreIdx < qtyIdx))
@@ -1811,6 +1890,565 @@ guard('整体布局：HUD 以下各模块垂直间距统一为 6px', function ()
   if (Math.abs(topGap - botGap) > 0.5) throw new Error('卡片应在底板内垂直居中，实测 ' + topGap + '/' + botGap)
   // 底部安全区
   if (L.funcs[0].y + L.funcs[0].h > 667 - 6) throw new Error('底部安全区不足6px')
+})
+
+guard('BGM：home/grill 音量已调大，且文件名改为 ASCII 避免真机加载失败', function () {
+  const fs = require('fs'), path = require('path')
+  const src = fs.readFileSync(require.resolve('../js/audio.js'), 'utf8')
+  const seg = src.slice(src.indexOf('const BGM_SRC'), src.indexOf('const bgmCtxs'))
+  const home = /home:\s*\{[^}]*vol:\s*([\d.]+)/.exec(seg)
+  const grill = /grill:\s*\{[^}]*vol:\s*([\d.]+)/.exec(seg)
+  const homeFile = /home:\s*\{[^}]*file:\s*'([^']+)'/.exec(seg)
+  const grillFile = /grill:\s*\{[^}]*file:\s*'([^']+)'/.exec(seg)
+  if (!home || !grill || !homeFile || !grillFile) throw new Error('未找到 home/grill BGM 配置')
+  if (parseFloat(home[1]) <= 0.15 || parseFloat(grill[1]) <= 0.15)
+    throw new Error('首页/合成 BGM 音量应大于原来的 0.15，实际 home=' + home[1] + ' grill=' + grill[1])
+  if (parseFloat(home[1]) > 0.7 || parseFloat(grill[1]) > 0.7)
+    throw new Error('BGM 音量不应盖过音效 0.7')
+  if (Math.abs(parseFloat(home[1]) - 0.5) > 0.001 || Math.abs(parseFloat(grill[1]) - 0.5) > 0.001)
+    throw new Error('首页/合成 BGM 音量应为主理人拍板的 0.5，实际 home=' + home[1] + ' grill=' + grill[1])
+  if (/[^\x00-\x7F]/.test(homeFile[1]) || /[^\x00-\x7F]/.test(grillFile[1]))
+    throw new Error('BGM 路径不能含中文：' + homeFile[1] + ' / ' + grillFile[1])
+  if (!fs.existsSync(path.join(__dirname, '..', homeFile[1])) ||
+      !fs.existsSync(path.join(__dirname, '..', grillFile[1])))
+    throw new Error('BGM 文件不存在：' + homeFile[1] + ' / ' + grillFile[1])
+  if (src.indexOf('stopOtherBgm(') < 0 || src.indexOf('a.stop()') < 0)
+    throw new Error('切 BGM 应 stop 旧曲并从头播放新曲')
+})
+
+guard('倒计时节点提醒：跨 60/30/10s 触发一次放大脉冲+音效，不重复', function () {
+  scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.adSim = null
+  // 直接设到略高于 60，推进跨过节点
+  scene.tonightLeft = 60.02
+  advance(0.1)
+  if (!scene.timeWarned[60]) throw new Error('跨过 60s 应标记已提醒')
+  if (!(scene.timeWarnPulse > 0)) throw new Error('跨过 60s 应触发放大脉冲')
+  const pulseAfterFirst = scene.timeWarnPulse
+  advance(1.2) // 脉冲自然衰减
+  if (scene.timeWarnPulse !== 0) throw new Error('脉冲应在 TIME_WARN_PULSE 后衰减到 0')
+  // 60s 节点不重复触发
+  if (scene.timeWarnPulse !== 0) throw new Error('60s 节点不应重复触发')
+  // 跨 30s
+  scene.tonightLeft = 30.02; advance(0.1)
+  if (!scene.timeWarned[30] || !(scene.timeWarnPulse > 0)) throw new Error('跨过 30s 应触发提醒')
+  // 跨 10s
+  scene.tonightLeft = 10.02; advance(0.1)
+  if (!scene.timeWarned[10] || !(scene.timeWarnPulse > 0)) throw new Error('跨过 10s 应触发提醒')
+  if (!(pulseAfterFirst > 0)) throw new Error('前置断言')
+})
+
+guard('倒计时 ≤10s 晃动 + 时间放大渲染（源码断言）', function () {
+  const src = require('fs').readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('const TIME_WARN_MARKS = [60, 30, 10]') < 0) throw new Error('缺节点阈值常量')
+  if (src.indexOf('leftSec <= 10') < 0 || src.indexOf('Math.sin(this.timeShakeT') < 0)
+    throw new Error('≤10s 应有 timeShakeT 驱动的忽大忽小晃动')
+  if (src.indexOf('TIME_WARN_SCALE') < 0 || src.indexOf('this.timeWarnPulse / TIME_WARN_PULSE') < 0)
+    throw new Error('节点应有放大脉冲渲染')
+})
+
+guard('免抢按钮：marked 态忽大忽小呼吸（源码断言）', function () {
+  const src = require('fs').readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('const SKIP_PULSE_SCALE = 0.15') < 0 || src.indexOf('const SKIP_PULSE_SPEED = 10') < 0)
+    throw new Error('缺免抢呼吸常量')
+  const scaleUses = (src.match(/SKIP_PULSE_SCALE \* Math\.sin\(this\.timeShakeT \* SKIP_PULSE_SPEED\)/g) || []).length
+  if (scaleUses < 2) throw new Error('真实局与引导演示的免抢按钮都应呼吸，实际处数 ' + scaleUses)
+  // 缩放必须绕按钮中心：translate(bcx,bcy) → scale → translate(-bcx,-bcy)
+  const bIdx = src.indexOf('const skipPulse = 1 + SKIP_PULSE_SCALE')
+  const seg = src.slice(bIdx, bIdx + 400)
+  if (seg.indexOf('ctx.translate(bcx, bcy)') < 0 || seg.indexOf('ctx.scale(skipPulse, skipPulse)') < 0
+    || seg.indexOf('ctx.translate(-bcx, -bcy)') < 0)
+    throw new Error('呼吸应绕按钮中心缩放，避免按钮偏移')
+})
+
+guard('时钟滴答音效：tick.wav 存在、已注册，未传音量时默认 0.7', function () {
+  const fs = require('fs'), path = require('path')
+  const wav = path.join(__dirname, '..', 'audio', 'tick.wav')
+  if (!fs.existsSync(wav)) throw new Error('缺 audio/tick.wav 音效文件')
+  if (fs.statSync(wav).size < 1000) throw new Error('tick.wav 文件异常')
+  const src = fs.readFileSync(require.resolve('../js/audio.js'), 'utf8')
+  if (src.indexOf("tick: 'audio/tick.wav'") < 0) throw new Error('audio.js 未注册 tick 音效')
+  if (src.indexOf('const SFX_VOLUME') >= 0) throw new Error('滴答已按拍板恢复原始音量，不应保留独立音量覆盖')
+  if (src.indexOf("c.volume = typeof volume === 'number' ? volume : 0.7") < 0)
+    throw new Error('未传音量时音效应默认原始 0.7')
+})
+
+guard('今晚最后10秒：每秒一声时钟滴答，10s节点不叠音，不重复', function () {
+  const audio = require('../js/audio.js')
+  const orig = audio.play, calls = []
+  audio.play = function (n) { calls.push(n) }
+  try {
+    scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.adSim = null
+    scene.customerTimer = 999 // 隔离顾客，避免 perfect 干扰计数
+    scene.tonightLeft = 10.02; calls.length = 0
+    advance(0.1)
+    if (calls.indexOf('fever') < 0) throw new Error('跨 10s 节点应响 fever')
+    if (calls.indexOf('tick') >= 0) throw new Error('10s 节点当帧不应响 tick，避免与 fever 叠音')
+    if (scene.tonightTickSec !== 10) throw new Error('跨 10s 应初始化 tonightTickSec=10，实际 ' + scene.tonightTickSec)
+    // 跨到 9s：响一声 tick
+    scene.tonightLeft = 9.02; calls.length = 0; advance(0.1)
+    if (calls.filter(function (n) { return n === 'tick' }).length !== 1)
+      throw new Error('跨到 9s 应响一声 tick，实际 ' + JSON.stringify(calls))
+    // 同一秒内不重复
+    calls.length = 0; advance(0.1)
+    if (calls.filter(function (n) { return n === 'tick' }).length !== 0)
+      throw new Error('同一整秒内不应重复响 tick')
+    // 跨到 8s 再响一声
+    scene.tonightLeft = 8.02; calls.length = 0; advance(0.1)
+    if (calls.filter(function (n) { return n === 'tick' }).length !== 1)
+      throw new Error('跨到 8s 应响一声 tick')
+  } finally {
+    audio.play = orig
+  }
+})
+
+guard('顾客盯梢：每跨一整秒响一声时钟滴答，刚盯上不立即响', function () {
+  const audio = require('../js/audio.js')
+  const orig = audio.play, calls = []
+  audio.play = function (n) { calls.push(n) }
+  try {
+    scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.adSim = null
+    scene.grid[3][3] = 5
+    scene.customer = { state: 'marked', level: 5, row: 3, col: 3,
+      avatar: 'x', line: '', life: 8, t: 8, maxT: 8, tickSec: 8 }
+    scene.customerTimer = 999
+    calls.length = 0; advance(0.1) // 8→7.9，未跨整秒
+    if (calls.filter(function (n) { return n === 'tick' }).length !== 0)
+      throw new Error('刚盯上未跨整秒不应响 tick')
+    calls.length = 0; advance(1.0) // 跨过 7s
+    if (calls.filter(function (n) { return n === 'tick' }).length !== 1)
+      throw new Error('盯梢跨过 7s 应响一声 tick，实际 ' + JSON.stringify(calls))
+    calls.length = 0; advance(1.0) // 跨过 6s
+    if (calls.filter(function (n) { return n === 'tick' }).length !== 1)
+      throw new Error('盯梢跨过 6s 应再响一声 tick')
+  } finally {
+    audio.play = orig
+  }
+})
+
+guard('引导第3步演示免抢：warn 阶段有滴答，循环重置后继续响', function () {
+  const audio = require('../js/audio.js')
+  const orig = audio.play, ticks = []
+  audio.play = function (n) { if (n === 'tick') ticks.push(n) }
+  try {
+    scene.resetRun(); scene.modal = null; scene.adSim = null
+    scene.customerTimer = 999; scene.tonightLeft = 600 // 隔离真实局的滴答音源
+    scene.guideIdx = 2; scene.guideDemo = null
+    scene.update(0.05) // 启动演示
+    if (!scene.guideDemo || scene.guideDemo.phase !== 'warn') throw new Error('前置：演示应在 warn')
+    if (scene.guideDemo.tickSec !== 8) throw new Error('演示滴答起点应为 8，实际 ' + scene.guideDemo.tickSec)
+    ticks.length = 0
+    advance(2.6) // warn 阶段压缩 8→1 秒，应跨多个视觉秒响滴答
+    if (ticks.length < 3) throw new Error('演示 warn 阶段应有多声滴答，实际 ' + ticks.length)
+    // 推进过一整轮（8.4s）触发循环重置，下一轮 warn 仍要响
+    ticks.length = 0
+    advance(8.5)
+    if (ticks.length < 1) throw new Error('演示循环重置后 warn 应继续响滴答')
+  } finally {
+    audio.play = orig
+    scene.guideIdx = -1; scene.guideDemo = null
+  }
+})
+
+guard('合成动效：磁铁吸附飞行 + 果冻阻尼回弹两段式', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  // 分段常量与判定
+  if (src.indexOf('MERGE_ATTRACT_RATIO') < 0) throw new Error('缺合成吸附/果冻分段常量')
+  if (src.indexOf('const attract = merging') < 0 || src.indexOf('const jelly = merging') < 0)
+    throw new Error('缺吸附/果冻两段判定')
+  // 吸附飞行层：参与格飞向落点（easeIn + 缩小 + 淡出）
+  if (src.indexOf('吸附飞行层') < 0 || src.indexOf('const fs = 1 - 0.55 * e') < 0)
+    throw new Error('缺参与格吸附飞行渲染')
+  if (src.indexOf('ctx.globalAlpha = 1 - 0.9 * e') < 0)
+    throw new Error('吸附飞行应带淡出')
+  // 果冻回弹：纵横向反相挤压（非均匀缩放）+ 阻尼余弦曲线 + 落点冲击环
+  if (src.indexOf('Math.exp(-JELLY_DECAY * ja) * Math.cos') < 0)
+    throw new Error('缺果冻阻尼回弹曲线')
+  if (src.indexOf('ctx.scale(jellySx, jellySy)') < 0)
+    throw new Error('果冻回弹应为纵横向反相挤压，不能是均匀缩放')
+  if (src.indexOf('duang 冲击环') < 0)
+    throw new Error('缺落点 duang 冲击环')
+  if (src.indexOf('const JELLY_Y_AMP = 0.62') < 0 || src.indexOf('const JELLY_X_AMP = 0.34') < 0)
+    throw new Error('果冻形变幅度未加大')
+  // 回弹段时长：单步 0.38s，吸附只占 40%，果冻段 60%
+  if (src.indexOf('const ANIM_STEP_SEC = 0.38') < 0 || src.indexOf('const MERGE_ATTRACT_RATIO = 0.40') < 0)
+    throw new Error('果冻回弹段时间未拉长')
+  // 落点吸附段回退显示旧级（还没升级）
+  if (src.indexOf('(isDrop && attract && step) ? step.from : lv') < 0)
+    throw new Error('吸附段落点应显示旧等级，升级后再变新级')
+  // 运行时：带 step 的合成帧渲染不抛异常（吸附段 + 果冻段各测一帧）
+  scene.resetRun(); scene.modal = null; scene.guideIdx = -1; scene.buildLayout()
+  const cells = [{ row: 3, col: 3 }, { row: 3, col: 4 }, { row: 4, col: 3 }]
+  const fakeStep = { row: 3, col: 3, from: 1, to: 2, cells: cells }
+  const grid0 = ML.createGrid()
+  cells.forEach(function (p) { grid0[p.row][p.col] = 1 })
+  const grid1 = ML.cloneGrid(grid0)
+  cells.forEach(function (p) { if (p.row !== 3 || p.col !== 3) grid1[p.row][p.col] = 0 })
+  grid1[3][3] = 2
+  scene.anim = { frames: [{ grid: grid0, prepare: true }, { grid: grid1, step: fakeStep }], idx: 1, t: 0.05 }
+  scene.render(ctx) // 吸附段
+  scene.anim.t = 0.25 // 进入果冻段（0.38*0.40≈0.152 之后）
+  scene.render(ctx)
+  scene.anim = null
+})
+
+guard('合成音效：飞行吸入+果冻落点 merge.wav 已注册并接入合成链路', function () {
+  const fs = require('fs'), path = require('path')
+  const wav = path.join(__dirname, '..', 'audio', 'merge.wav')
+  if (!fs.existsSync(wav)) throw new Error('缺 audio/merge.wav 合成音效')
+  if (fs.statSync(wav).size > 40000) throw new Error('merge.wav 体积过大，注意包体')
+  const audioSrc = fs.readFileSync(require.resolve('../js/audio.js'), 'utf8')
+  if (audioSrc.indexOf("merge: 'audio/merge.wav'") < 0) throw new Error('audio.js 未注册 merge 音效')
+  if (audioSrc.indexOf('c.volume = typeof volume ===') < 0)
+    throw new Error('play 未支持按次音量，高级合成叠音会串音量')
+  const sceneSrc = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (sceneSrc.indexOf("audio.play('merge')") < 0) throw new Error('合成链路未播放 merge 音效')
+  if (sceneSrc.indexOf("audio.play('fever', 0.32)") >= 0) throw new Error('连锁 fever 叠音应已删除')
+})
+
+guard('失败复活：每局 1 次，时间到+3分钟 / 满盘十字清除', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('const REVIVE_TIME_BONUS = 180') < 0) throw new Error('时间复活应为 180 秒')
+  if (src.indexOf('const REVIVE_PER_RUN = 1') < 0) throw new Error('复活应每局 1 次')
+  if (src.indexOf('openRunResultModal') < 0) throw new Error('结算弹窗未抽出可复用方法')
+  if (src.indexOf("buttons.push('看广告复活')") < 0) throw new Error('结算弹窗缺复活按钮')
+  // 复活是追加按钮，handler 用末尾定位函数，避免依赖固定下标
+  function reviveHandler() {
+    const idx = scene.modal.buttons.indexOf('看广告复活')
+    if (idx < 0) throw new Error('结算窗无复活按钮')
+    return scene.modal.handlers[idx]
+  }
+
+  scene.resetRun(); scene.modal = null; scene.guideIdx = -1; scene.buildLayout()
+  scene.customerTimer = 999 // 隔离顾客干扰
+
+  // 1) 时间到复活：runOver 结算 → 点复活 → 走模拟广告 → 加 3 分钟、解除结束态
+  scene.tonightLeft = 0
+  scene.showRunResult('time')
+  if (!scene.runOver) throw new Error('时间到应先标记本局结束')
+  if (!scene.modal || !scene.modal.buttons || scene.modal.buttons.indexOf('看广告复活') < 0)
+    throw new Error('真失败结算窗应含看广告复活按钮')
+  const btnCount = scene.modal.buttons.length
+  // 触发复活按钮回调
+  reviveHandler()()
+  if (!scene.adSim || scene.adSim.skill !== 'revive') throw new Error('复活应展示广告遮罩')
+  if (hasRealAdForTest()) {
+    // 有真广告时由 onClose 回调；测试环境走模拟倒计时
+  }
+  advance(3.2) // SIM_AD_SECONDS=3 模拟广告播完，触发 grant
+  if (scene.runOver) throw new Error('复活后应解除本局结束态')
+  if (Math.abs(scene.tonightLeft - 180) > 0.01) throw new Error('时间复活应加 180 秒，实际 ' + scene.tonightLeft)
+  if (scene.reviveLeft !== 0) throw new Error('复活后次数应扣为 0')
+  if (scene.crossPick) throw new Error('时间复活不应进入十字选择态')
+  // 复活后时间会继续走一小段（advance 会推进），再次结算不应再给复活按钮
+  scene.tonightLeft = 0
+  scene.showRunResult('time')
+  if (scene.modal.buttons.indexOf('看广告复活') >= 0)
+    throw new Error('复活次数用尽后不应再显示复活按钮，按钮数 ' + btnCount)
+
+  // 2) 满盘复活：满盘无解结算 → 复活 → 进入十字选择态 → 点格清整行整列
+  scene.resetRun(); scene.customerTimer = 999
+  for (let r = 0; r < ML.SIDE; r++) for (let c = 0; c < ML.SIDE; c++) scene.grid[r][c] = 1
+  scene.showRunResult('full')
+  reviveHandler()() // 看广告复活
+  advance(3.2)
+  if (!scene.crossPick) throw new Error('满盘复活应进入十字选择态')
+  // 以 (3,4) 为中心点选 → 清除第3行 + 第4列
+  const emptyBefore = ML.countEmpty(scene.grid)
+  scene.doCrossRevive(3, 4)
+  if (scene.crossPick) throw new Error('清除后应退出十字选择态')
+  const emptyAfter = ML.countEmpty(scene.grid)
+  if (emptyAfter - emptyBefore !== 13) // 7+7-1 去重
+    throw new Error('十字应清除 13 格，实际 ' + (emptyAfter - emptyBefore))
+  for (let c = 0; c < ML.SIDE; c++) if (scene.grid[3][c] !== 0) throw new Error('第3行未清空')
+  for (let r = 0; r < ML.SIDE; r++) if (scene.grid[r][4] !== 0) throw new Error('第4列未清空')
+  scene.resetRun()
+})
+
+function hasRealAdForTest() { return false } // mock wx 默认无激励广告能力，走模拟倒计时
+
+guard('包体瘦身：入口只注册可达场景，旧场景与旧 BGM 已移除', function () {
+  const fs = require('fs'), path = require('path')
+  const root = path.join(__dirname, '..')
+  const entry = fs.readFileSync(path.join(root, 'game.js'), 'utf8')
+  const re = /require\('\.\/js\/scenes\/(\w+)\.js'\)/g
+  const registered = []
+  let m
+  while ((m = re.exec(entry))) registered.push(m[1])
+  registered.sort()
+  if (registered.join(',') !== 'menu,merge,titleShop') // 已按字典序排序
+    throw new Error('入口应只注册 menu/merge/titleShop，实际 ' + registered.join(','))
+  const gone = [
+    'js/scenes/game.js', 'js/scenes/settle.js', 'js/scenes/exchange.js',
+    'js/scenes/prologue.js', 'js/scenes/shop.js', 'js/scenes/collection.js',
+    'js/scenes/event.js', 'js/scenes/debtcall.js',
+    'audio/bgm.mp3', 'audio/bgm_trade.mp3'
+  ]
+  gone.forEach(function (f) {
+    if (fs.existsSync(path.join(root, f))) throw new Error('仍存在未使用文件: ' + f)
+  })
+  const audioSrc = fs.readFileSync(path.join(root, 'js/audio.js'), 'utf8')
+  const bgmSeg = audioSrc.slice(audioSrc.indexOf('const BGM_SRC'), audioSrc.indexOf('const BGM_MUTE_KEY'))
+  if (bgmSeg.indexOf('cute') >= 0 || bgmSeg.indexOf('trade') >= 0)
+    throw new Error('BGM_SRC 不应再保留 cute/trade')
+})
+
+// ============ 两关流程（主理人 2026-12-16 拍板）============
+guard('两关①：第一关 4×4 / 材料卡+目标卡 / 完整体验(600s+顾客) / 棋盘与其他模块同宽', function () {
+  scene.startLevel(1)
+  if (scene.level !== 1) throw new Error('应从第一关开始')
+  if (scene.grid.length !== 4) throw new Error('第一关棋盘应 4×4')
+  if (scene.L.slots.length !== 3) throw new Error('顶部应只有 3 张等级卡')
+  if (!scene.L.slots[1].buyR) throw new Error('第一关 L2 应有金币购买＋（教学买肠）')
+  if (scene.L.slots[2].buyR) throw new Error('第一关 L3 不应可购买')
+  if (scene.dropCounts[3] !== 0 || scene.canDrop(3)) throw new Error('第一关 L3 数量应为 0 且不可投放')
+  if (scene.L.dropPanel.w !== scene.L.board.w || scene.L.dropPanel.x !== scene.L.board.x)
+    throw new Error('选材料白底应与棋盘同宽同中心')
+  if (scene.L.board.w !== 351 || scene.L.board.x !== 12)
+    throw new Error('铁律：棋盘应与顾客栏/功能键同宽（x=12,w=351），当前 ' + scene.L.board.x + ',' + scene.L.board.w)
+  if (scene.L.cells[0][0].w !== 81 || scene.L.cells[3][3].x + scene.L.cells[3][3].w !== 354)
+    throw new Error('4×4 格子应格81/步进84、左右内边距9')
+  if (scene.tonightLeft !== 600 || scene.cfg.timeLimit !== 600) throw new Error('第一关应有 600s 倒计时')
+  if (scene.cfg.customer !== true) throw new Error('第一关应刷顾客（完整体验）')
+  if (!isFinite(scene.customerTimer)) throw new Error('第一关顾客计时器应启动')
+  if (scene.cfg.maxLevel !== 3 || scene.cfg.goalLevel !== 3) throw new Error('第一关上限与目标均为 L3')
+  scene.render(ctx)
+  advance(1)
+  if (scene.tonightLeft >= 600) throw new Error('第一关倒计时应推进')
+})
+
+guard('选材料行：单底板 + 全部卡均匀铺满 + 目标卡只用 ★ 表达（两关通用）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  // 第一关：3 张卡均匀铺满白底，只有 L3 是目标
+  scene.startLevel(1)
+  const g1 = scene.L.slots
+  if (g1.length !== 3) throw new Error('第一关应 3 张卡')
+  if (g1[0].isGoal || g1[1].isGoal || !g1[2].isGoal) throw new Error('第一关只有 L3 是目标卡')
+  if (scene.L.mergeArrow) throw new Error('箭头应已删除')
+  if (scene.L.matPanel || scene.L.goalPanel) throw new Error('不应再有左右两个底板')
+  const checkUniform = function (cards) {
+    const dp = scene.L.dropPanel
+    if (!dp || dp.h < 70) throw new Error('缺整体白底板')
+    const gaps = []
+    for (let i = 1; i < cards.length; i++) gaps.push(cards[i].x - (cards[i - 1].x + cards[i - 1].w))
+    if (gaps.some(function (v) { return Math.abs(v - gaps[0]) > 0.01 })) throw new Error('卡片应均匀铺满（等间距）')
+    if (cards[0].x < dp.x || cards[cards.length - 1].x + cards[cards.length - 1].w > dp.x + dp.w)
+      throw new Error('卡片不应超出白底板')
+  }
+  checkUniform(g1)
+  // 第二关：7 张卡均匀铺满，只有 L7 是目标
+  scene.startLevel(2)
+  const g2 = scene.L.slots
+  if (g2.length !== 7) throw new Error('第二关仍 7 张卡')
+  for (let i = 0; i < 6; i++) if (g2[i].isGoal) throw new Error('第二关 L1~L6 不应是目标卡')
+  if (!g2[6].isGoal) throw new Error('第二关 L7 应是目标卡')
+  checkUniform(g2)
+  // 渲染源码断言：单底板棕边奶油底、无金边、无箭头、卡统一普通样式
+  const bar = src.slice(src.indexOf('renderDropBar(ctx) {'), src.indexOf('renderBoard(ctx) {'))
+  if (bar.indexOf("ui.strokeRR(ctx, dp.x, dp.y, dp.w, dp.h, 12, 'rgba(122,63,34,0.45)', 1.5)") < 0)
+    throw new Error('应恢复单块棕边奶油底')
+  if (bar.indexOf('#d99b28') >= 0) throw new Error('金色边框/金底应已删除')
+  if (bar.indexOf("'➜'") >= 0 || src.indexOf('L.mergeArrow') >= 0) throw new Error('合成箭头应已彻底删除')
+  if (bar.indexOf("'目标 L'") >= 0 || bar.indexOf("'目标'") >= 0) throw new Error('目标文字应已删除，只用★表达')
+  if (src.indexOf('function drawTrophy(') >= 0) throw new Error('奖杯图标应已删除')
+  if (bar.indexOf("r.isGoal ? '★'") < 0) throw new Error('目标卡角标应是 ★ 五角星')
+  if (bar.indexOf("drawSticker(ctx, 'lv' + lv, r.x + 5") < 0) throw new Error('香肠贴纸不应被删')
+  if (bar.indexOf("r.isGoal ? '#c9973a'") < 0) throw new Error('目标卡角标缺金色底')
+})
+
+guard('两关②：第一关做出 L3 → 烤肠大师卡 → 难度加大进第二关', function () {
+  scene.startLevel(1)
+  scene.guideIdx = -1
+  scene.grid = ML.createGrid(4)
+  scene.grid[0][0] = 2; scene.grid[0][1] = 2
+  scene.selLevel = 2
+  scene.dropCounts[2] = 1
+  tapCell(0, 2)
+  advance(2)
+  if (!scene.modal) throw new Error('合成 L3 应弹大师卡')
+  if (scene.modal.m.title !== '烤肠大师！') throw new Error('大师卡标题不符: ' + scene.modal.m.title)
+  const idx = scene.modal.buttons.indexOf('难度加大！')
+  if (idx < 0) throw new Error('大师卡缺「难度加大！」按钮')
+  scene.modal.handlers[idx]()
+  if (scene.level !== 2 || scene.grid.length !== 7) throw new Error('难度加大应进第二关 7×7')
+  if (scene.tonightLeft <= 0) throw new Error('第二关应恢复 600 秒倒计时')
+})
+
+guard('两关③：第二关做出 L7 → 传说肠庆祝窗', function () {
+  scene.startLevel(2)
+  scene.guideIdx = -1
+  scene.grid = ML.createGrid(7)
+  scene.grid[3][3] = 6; scene.grid[3][4] = 6
+  scene.selLevel = 6
+  scene.dropCounts[6] = 1
+  tapCell(3, 5)
+  advance(2)
+  if (!scene.modal || scene.modal.m.title !== '传说肠，出炉！')
+    throw new Error('做出 L7 应弹通关庆祝窗')
+  if (scene.modal.buttons.indexOf('继续营业') < 0) throw new Error('庆祝窗缺「继续营业」')
+})
+
+guard('两关④：结算「再来一局」回到第一关', function () {
+  scene.startLevel(2)
+  scene.openRunResultModal('time')
+  const idx = scene.modal.buttons.indexOf('再来一局')
+  if (idx < 0) throw new Error('结算缺「再来一局」')
+  scene.modal.handlers[idx]()
+  if (scene.level !== 1 || scene.grid.length !== 4) throw new Error('再来一局应回第一关')
+})
+
+guard('两关⑤：引导实操基于第一关 4×4', function () {
+  scene.startLevel(1)
+  scene.guideIdx = 1
+  scene.startPractice()
+  if (scene.grid.length !== 4) throw new Error('引导应基于 4×4 棋盘')
+  scene.PRACTICE_SHAPES.forEach(function (cfg) {
+    if (cfg.target[0] > 2 || cfg.target[1] > 2) throw new Error('引导目标格超出 4×4')
+    cfg.cells.forEach(function (p) {
+      if (p[0] > 2 || p[1] > 2) throw new Error('引导预置格超出 4×4')
+    })
+  })
+  scene.render(ctx)
+})
+
+guard('首页按钮文案：开始摆摊', function () {
+  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..')
+  const src = fs.readFileSync(path.join(root, 'js/scenes/menu.js'), 'utf8')
+  if (src.indexOf("'开始摆摊'") < 0) throw new Error('首页主按钮应为「开始摆摊」')
+  if (src.indexOf("'继续合成'") >= 0) throw new Error('首页不应残留「继续合成」文案')
+})
+
+guard('连锁展示/统计已删（保留自动连续合成玩法）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('bestChainThisRun') >= 0) throw new Error('最大连锁统计未删干净')
+  if (src.indexOf("'连锁 x'") >= 0 || src.indexOf('最大连锁') >= 0) throw new Error('连锁 xN 文案未删干净')
+  if (src.indexOf("audio.play('fever', 0.32)") >= 0) throw new Error('连锁 fever 叠音未删')
+  // 核心玩法仍在：resolveAll 连续合成 + 每级金币
+  if (src.indexOf('this.animSteps = steps') < 0 && src.indexOf('animSteps') < 0) throw new Error('连续合成玩法被误删')
+  if (src.indexOf('COIN_REWARD[steps[i].to]') < 0) throw new Error('逐级合成金币被误删')
+})
+
+guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标卡', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  // 三段时间常量
+  if (src.indexOf('const INTRO_SHOW_SEC') < 0 || src.indexOf('const INTRO_POINT_SEC') < 0 ||
+      src.indexOf('const INTRO_FLY_SEC') < 0) throw new Error('缺开场动画时间常量')
+  // 展示/指向时长（主理人拍板）：展示 0.5s、指向 1s
+  const showM = src.match(/const INTRO_SHOW_SEC = ([\d.]+)/)
+  const pointM = src.match(/const INTRO_POINT_SEC = ([\d.]+)/)
+  if (!showM || parseFloat(showM[1]) !== 0.5) throw new Error('展示时长应为 0.5s')
+  if (!pointM || parseFloat(pointM[1]) !== 1) throw new Error('指向时长应为 1s')
+  if (typeof scene.beginIntro !== 'function') throw new Error('缺 beginIntro 触发方法')
+  if (src.indexOf('renderIntro(ctx)') < 0) throw new Error('缺 renderIntro 渲染')
+  // 飞回段：不再旋转（主理人拍板）+ 落点果冻回弹 + 飞行吸入音效
+  const flySeg = src.slice(src.indexOf('// 阶段3：正立飞回目标卡'), src.indexOf('// 目标香肠贴纸'))
+  if (flySeg.indexOf('spin = spin0') >= 0 || flySeg.indexOf('Math.PI * 2 - spin0') >= 0)
+    throw new Error('飞回段不应再旋转')
+  // 阶段2摆动一个完整周期（头尾回正），避免飞回 spin=0 跳变
+  if (src.indexOf('spin = Math.sin(pu * Math.PI * 2) * 0.24') < 0)
+    throw new Error('阶段2摆动应头尾回正')
+  // 飞回速度（主理人拍板改回原速）：easeOutCubic（1-(1-u)³）起步快末段缓，不再越飞越快
+  if (src.indexOf('const e = 1 - Math.pow(1 - u, 3)') < 0)
+    throw new Error('飞回应恢复原速度（easeOutCubic），不能再用加速曲线')
+  // 飞回落点尺寸（主理人拍板再缩小）：飞行段与果冻段统一用 INTRO_LAND_SCALE，原 0.62 已弃用
+  const landM = src.match(/const INTRO_LAND_SCALE = ([\d.]+)/)
+  if (!landM || parseFloat(landM[1]) > 0.32) throw new Error('飞回落点应缩小（倍数 ≤0.32）')
+  if (src.indexOf('scale = 1.35 + (INTRO_LAND_SCALE - 1.35) * e') < 0 ||
+      src.indexOf('scale = INTRO_LAND_SCALE') < 0)
+    throw new Error('飞行段与果冻段落点应统一用 INTRO_LAND_SCALE')
+  if (src.indexOf('jellySy = 1 + JELLY_Y_AMP * jw') < 0 || src.indexOf('jellySx = 1 - JELLY_X_AMP * jw') < 0)
+    throw new Error('落点缺果冻挤压回弹')
+  if (src.indexOf("audio.play('merge')") < 0 || src.indexOf('flyPlayed') < 0)
+    throw new Error('飞回段缺飞行吸入音效')
+  // 果冻弹完后停留再淡出（不再弹到一半就消失）：淡出只在最后 FADE 段
+  if (src.indexOf('const INTRO_HOLD_SEC') < 0 || src.indexOf('const INTRO_FADE_SEC') < 0)
+    throw new Error('缺停留/淡出时长常量')
+  // 弹完快速消失（主理人拍板）：短停留(≤0.2s) + 快淡出(≤0.2s)，不拖游戏开始
+  const holdM = src.match(/const INTRO_HOLD_SEC = ([\d.]+)/)
+  const fadeM = src.match(/const INTRO_FADE_SEC = ([\d.]+)/)
+  if (!holdM || !fadeM || parseFloat(holdM[1]) > 0.2 || parseFloat(fadeM[1]) > 0.2)
+    throw new Error('弹完应快速消失：停留与淡出均应 ≤0.2s')
+  if (src.indexOf('t > INTRO_TOTAL_SEC - INTRO_FADE_SEC') < 0)
+    throw new Error('应只在最后淡出段渐隐，不能弹到一半就消失')
+  if (src.indexOf('Math.min(1.6, (flyT - flyDur)') < 0)
+    throw new Error('果冻回弹应在停留段继续收敛到静止')
+  // 展示背景：白色卡片 + 卡片外浅淡黑遮罩（主理人拍板聚焦卡片；不是浓黑全屏遮罩）
+  const introSeg = src.slice(src.indexOf('renderIntro(ctx) {'), src.indexOf('renderBuyPanel(ctx) {'))
+  if (introSeg.indexOf('rgba(58,34,18') >= 0) throw new Error('开场不应再用浓黑全屏遮罩')
+  if (introSeg.indexOf("ctx.fillStyle = 'rgba(30,20,12,0.26)'") < 0 || introSeg.indexOf('ctx.fillRect(0, 0, BW, BH)') < 0)
+    throw new Error('卡片外应铺浅淡黑遮罩聚焦卡片')
+  if (introSeg.indexOf("ui.fillRR(ctx, card.x, card.y, card.w, card.h, 26, 'rgba(255,252,244,0.98)')") < 0)
+    throw new Error('展示图标应有白色卡片背景')
+  // 白色卡片缩小后垂直居中，卡内香肠/气泡/手指相对卡片中心定位；飞回终点不动
+  if (introSeg.indexOf('const cardY = (BH - CARD_H) / 2') < 0 || introSeg.indexOf('x: cardX, y: cardY, w: CARD_W, h: CARD_H') < 0)
+    throw new Error('白色卡片应在页面垂直居中')
+  if (introSeg.indexOf('startY = cardCY + 34') < 0 || introSeg.indexOf('by = cardY + 14') < 0 || introSeg.indexOf('cardCY + 66') < 0)
+    throw new Error('卡内香肠/气泡/手指应相对卡片中心定位，避免露出卡片')
+  // 飞回落点对齐目标卡内香肠中心（r.y+20），不是卡片中心（r.y+27），否则靠下 7px
+  if (introSeg.indexOf('const endY = goal ? goal.y + 20 : 140') < 0)
+    throw new Error('飞回落点应对齐目标卡香肠中心，不能靠下')
+  // 卡片缩小尺寸守卫（主理人拍板再缩小一圈）
+  const cwM = introSeg.match(/const CARD_W = (\d+), CARD_H = (\d+)/)
+  if (!cwM || parseFloat(cwM[1]) > 280 || parseFloat(cwM[2]) > 270)
+    throw new Error('展示卡片应进一步缩小（宽≤280、高≤270）')
+  // 气泡下方不要 V 形三角箭头（主理人拍板）
+  const bubbleSeg = introSeg.slice(introSeg.indexOf("ui.text(ctx, '这是本关目标！'"), introSeg.indexOf('ctx.restore()', introSeg.indexOf("ui.text(ctx, '这是本关目标！'")))
+  if (bubbleSeg.indexOf('ctx.moveTo(cardCX - 9, by + bh') >= 0 || bubbleSeg.indexOf('ctx.lineTo(cardCX, by + bh + 12)') >= 0)
+    throw new Error('气泡下方不应有三角箭头')
+  // 指示手指用 PNG，加载失败才兜底手绘
+  if (src.indexOf("ensureImg('pointHand', 'img/pointHand.png')") < 0)
+    throw new Error('手指 PNG 未注册加载')
+  if (src.indexOf("drawSticker(ctx, 'pointHand'") < 0)
+    throw new Error('开场手指未用 PNG 绘制')
+  // 四个真正开局点都触发
+  if (src.indexOf('if (seen) this.beginIntro()') < 0) throw new Error('跳过引导进入未触发开场动画')
+  if (src.indexOf('this.beginIntro() // 引导结束') < 0) throw new Error('毕业卡开始吧未触发开场动画')
+  if (src.indexOf('self.startLevel(2); self.beginIntro()') < 0) throw new Error('难度加大未触发开场动画')
+  if (src.indexOf('self.startLevel(1); self.beginIntro()') < 0) throw new Error('再来一局未触发开场动画')
+  // startLevel 不自动触发（避免打断直接切关流程）
+  scene.startLevel(1)
+  if (scene.intro) throw new Error('startLevel 不应自动播开场动画')
+
+  // 第一关目标 L3：beginIntro 起动画，t 推进走完三阶段后自动结束
+  scene.beginIntro = realBeginIntro
+  try {
+    scene.startLevel(1)
+    scene.beginIntro()
+    if (!scene.intro || scene.intro.lv !== 3) throw new Error('第一关开场目标应是 L3')
+    const before = scene.tonightLeft
+    advance(0.2); scene.render(ctx) // 阶段1：放大
+    if (scene.tonightLeft !== before) throw new Error('开场动画期间倒计时应冻结')
+    advance(1.0); scene.render(ctx) // 阶段2：旋转+手指+气泡（累计 1.2s，展示 0.5s + 指向中）
+    advance(0.4); scene.render(ctx) // 阶段3 飞回（累计 1.6s）：仍在果冻段，不应过早结束
+    if (!scene.intro) throw new Error('飞回果冻段未走完，不应提前消失')
+    // 逐帧推进到动画刚结束的那一帧（intro 分支 return，不扣倒计时）
+    let guardN = 0
+    while (scene.intro && guardN++ < 200) { scene.update(0.05); scene.render(ctx) }
+    if (scene.intro) throw new Error('动画应在果冻+短停留+快淡出后（约 2.5s）结束')
+    if (scene.tonightLeft !== before) throw new Error('动画结束前倒计时应全程冻结')
+    scene.update(0.05) // 结束后再推进：倒计时应恢复
+    if (scene.tonightLeft >= before) throw new Error('动画结束后倒计时才应恢复')
+
+    // 第二关目标 L7
+    scene.startLevel(2)
+    scene.beginIntro()
+    if (!scene.intro || scene.intro.lv !== 7) throw new Error('第二关开场目标应是 L7')
+    scene.up(100, 100) // 动画期间输入应被吞掉
+    if (!scene.intro) throw new Error('动画期间点击不应改变状态')
+    scene.intro = null
+  } finally {
+    scene.beginIntro = function () {}
+  }
+})
+
+guard('首页主按钮下方无多余小字文案', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
+  if (src.indexOf('合成赚金币') >= 0) throw new Error('首页「合成赚金币…目标 L7」小字应删除')
 })
 
 console.log('\n结果: errors=' + errors.length)
