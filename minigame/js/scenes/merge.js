@@ -23,6 +23,10 @@ const REVIVE_PER_RUN = 1           // 每局复活机会次数（主理人拍板
 // 合成动画节奏（主理人 2026-12-16 拍板：果冻回弹要明显，单步再放慢一点）
 const ANIM_PREPARE_SEC = 0.18       // 准备帧
 const ANIM_STEP_SEC = 0.38          // 每一级合成（原 0.32，拉长给回弹留时间）
+// 动画期投放缓冲容量：手速快时连点多个空格不吞，最多记住最近 3 次棋盘投放意图
+const PENDING_DROP_CAP = 3
+// 缓冲投放的水平间隔门闩：孤立格（不触发合成）逐个落下，肉眼看得出先后；合成格自带 0.56s 动画，不受此值拖慢
+const PENDING_DROP_GAP = 0.09
 // 合成动效分段：前段把参与格吸向落点（磁铁感），后段落点升级并像果冻一样 duang 回弹
 const MERGE_ATTRACT_RATIO = 0.40    // 吸附段占比（原 0.55）；果冻段拉到 60%，回弹看得清
 const JELLY_DECAY = 2.6             // 回弹衰减（越小荡得越久）
@@ -30,6 +34,7 @@ const JELLY_WAVES = 3               // 果冻晃动圈数（3π → 一个半来
 const JELLY_Y_AMP = 0.62            // 纵向拉伸/压扁峰值：1.62 ↔ 0.74
 const JELLY_X_AMP = 0.34            // 横向反相挤压：0.66 ↔ 1.14
 // 关卡开场「目标登场」动画（主理人 2026-12-16 拍板）：居中放大旋转 + 手指指向 → 缩回目标卡 → 游戏开始
+// 「这是本关目标！」气泡与白卡同步出现、同步消失（主理人 2026-12-16 拍板）
 const INTRO_SHOW_SEC = 0.5          // 阶段1：目标图标居中放大登场
 const INTRO_POINT_SEC = 1.0         // 阶段2：旋转 + 手指指向 + 「这是目标」气泡
 const INTRO_FLY_SEC = 0.65          // 阶段3：旋转飞回落入选材料行的目标卡
@@ -106,7 +111,16 @@ const DROP_LIMITS = [0, Infinity, 1, 1, 1, 1, 1, 0]
 // 可用金币购买的等级与单价（仅 L2/L3；价格对齐合成收益，合成可回收成本）
 const BUY_PRICES = { 2: 3, 3: 8 }
 // 批量购买面板（主理人 2026-12-14 拍板）：数字键盘输入 + 可拖滑块 + 一键「最多」（按当前金币能买的最大数量）
-const BUY_QTY_MAX = 999 // 单次输入上限（防手滑输入天文数字）
+const BUY_QTY_MAX = 999 // 单次数量兜底上限（防手滑输入天文数字）
+// 每局买肠限购（主理人 2026-12-16 拍板）：第一关 L2≤4；第二关 L2≤24、L3≤16。
+// 只限制本局累计「购买」数量，每局赠送的那 1 个不计入；单次不设额外上限（原「≤10」已撤销），
+// 钱够且没买满就能一次买完。金币跨局累积，限购用于防止攒币后一局暴力堆砌。
+const BUY_LIMIT_PER_RUN = { 1: { 2: 4 }, 2: { 2: 24, 3: 16 } }
+// 看广告直接送肠（主理人 2026-12-16 拍板）：看一段广告，直接送 6 个 L2 或 6 个 L3 投放物。
+// 两等级分开计、每局各最多领 1 次；属于赠送，不占每局购买限购额度，也不动金币。
+// 与技能/金币广告的 2 次上限互不影响。
+const AD_DROP_GAIN = 6
+const AD_DROP_CAP = 1
 const BUY_MAX_LEVEL = 3
 // 每局运行态（不写入永久存档，每局重置）。投放次数按主理人要求落在 currentRun.specialDropCounts。
 const currentRun = { specialDropCounts: DROP_LIMITS.slice() }
@@ -198,6 +212,21 @@ function easeOut(t) { return 1 - (1 - t) * (1 - t) }
 
 // guide key 升到 v6：第3步改为「记住这根 / 免抢」三段演示（机制变更，老玩家也需重看）
 const GUIDE_KEY = 'merge_guide_seen_v6'
+// 开场目标动画：每关只在第一次到达时播放，独立持久化 key（与 GUIDE_KEY / 主存档隔离）
+const INTRO_SEEN_KEY = 'merge_intro_seen_v1'
+function isIntroSeen(lv) {
+  let seen
+  try { seen = wx.getStorageSync(INTRO_SEEN_KEY) } catch (e) { return false }
+  // 只认形如 {1:true, 2:true} 的对象；异常值（如 mock 的 true）一律视为未播，避免误吞首次动画
+  return !!(seen && typeof seen === 'object' && seen[lv])
+}
+function markIntroSeen(lv) {
+  let seen
+  try { seen = wx.getStorageSync(INTRO_SEEN_KEY) } catch (e) { seen = null }
+  if (!seen || typeof seen !== 'object') seen = {}
+  seen[lv] = true
+  try { wx.setStorageSync(INTRO_SEEN_KEY, seen) } catch (e) { /* 忽略 */ }
+}
 // 5 步：目标不在第1步讲（留给毕业卡重点突出），第3步演示「记住这根」三段机制，第5步讲金币购买。
 // 注意：第2步=实操关(guideIdx===1)、第3步=演示(guideIdx===2) 有硬编码绑定，故购买步骤只能追加在末尾。
 const GUIDE_STEPS = [
@@ -493,7 +522,10 @@ const scene = {
   WARM: WARM, // 暴露暖色板供冒烟测试断言
   LEVEL_TINT: LEVEL_TINT, // 暴露等级专属淡彩底供冒烟测试断言
   BUY_PRICES: BUY_PRICES, // 暴露购买价供冒烟测试断言
-  BUY_QTY_MAX: BUY_QTY_MAX, // 暴露单次购买上限供冒烟测试断言
+  BUY_QTY_MAX: BUY_QTY_MAX, // 暴露单次购买兜底上限供冒烟测试断言
+  BUY_LIMIT_PER_RUN: BUY_LIMIT_PER_RUN, // 暴露每局限购供冒烟测试断言
+  AD_DROP_GAIN: AD_DROP_GAIN, // 暴露看广告直接送的肠数量供冒烟测试断言
+  AD_DROP_CAP: AD_DROP_CAP, // 暴露每级每局广告赠送上限供冒烟测试断言
   BUY_MAX_LEVEL: BUY_MAX_LEVEL, // 暴露可购买等级上限供冒烟测试断言
   GRAD_TITLE: GRAD_TITLE, // 暴露顶部称号（含「肠神」）供冒烟测试断言
   PRACTICE_SHAPES: PRACTICE_SHAPES, // 暴露实操形状表供冒烟测试断言
@@ -528,11 +560,17 @@ const scene = {
 
   // 关卡开场「目标登场」动画：只在真正开局时触发（跳过引导/毕业开始吧/难度加大/再来一局）。
   // 不塞进 startLevel 是为了不打断测试里直接切关的流程；动画期间冻结倒计时/顾客/合成/输入。
+  // 每关只播一次：标记持久化在 INTRO_SEEN_KEY，四个调用点都走这里统一的首次判断。
   beginIntro() {
+    this.pendingDrops = [] // 跨关/重开不留上一局的缓冲投放
+    this.pendingDropGapT = 0
+    const lv = this.level
+    if (isIntroSeen(lv)) return // 已播过：不设 intro，直接正常开局（不播 flip、不动顾客）
     this.intro = { t: 0, lv: this.cfg.goalLevel, flyPlayed: false }
     this.customer = null
     this.stealAnim = null
     audio.play('flip')
+    markIntroSeen(lv) // 只在真的播了之后才记，避免误判导致首次动画被吞
   },
 
   enter() {
@@ -566,6 +604,8 @@ const scene = {
     this.modal = null
     this.customer = null // 清顾客气泡
     this.stealAnim = null // 清抢货手动画
+    this.pendingDrops = [] // 离场丢弃未消费的缓冲投放
+    this.pendingDropGapT = 0
     this.graduate = false
     this.intro = null // 清开场动画
     this.buyPanel = null // 清批量购买面板
@@ -604,6 +644,9 @@ const scene = {
     this.animSteps = []
     this.floats = []
     this.shuffleT = 0
+    // 动画期棋盘投放缓冲：手速快时的连续投放先记格子，锁解除后走正常 doDrop 消费（不绕过任何校验）
+    this.pendingDrops = []
+    this.pendingDropGapT = 0
     this.stallTipCount = 0
     this.runOver = false
     this.runCounted = false // 新的一局允许重新计一次出摊
@@ -612,6 +655,8 @@ const scene = {
     this.crossPick = false      // 满盘复活十字选择态
     this.buyPanel = null // 新局不残留购买面板
     this.buyDragging = false
+    this.boughtCounts = {} // 本局各等级累计购买数（限购计数，与赠送次数分开；新局清零）
+    this.adDropUsed = {} // 本局各等级「看广告送 6 个」已领次数（L2/L3 分开；新局清零）
     // 今晚时间：第一关纯教学无倒计时（0），第二关才按 600s 营业
     this.tonightLeft = cfg.timeLimit
     this.timeWarnPulse = 0        // 节点提醒放大脉冲剩余时长（60/30/10s 触发）
@@ -650,14 +695,15 @@ const scene = {
     // HUD(76..112) 与其上标题不动（受微信顶部胶囊安全区约束）；GAP 贯穿其下所有模块，底部留 8px。
     const GAP = 6
     L.gap = GAP
-    // 批量购买面板（数量大数字 + 滑块 + 一键最多）：紧凑卡 327×320，数字键盘已删（主理人 2026-12-14 拍板）
-    const PB = { x: 24, y: 160, w: 327, h: 320 }
+    // 批量购买面板（主理人 2026-12-16 拍板）：306×258，去掉「最多」按钮后进一步收紧；
+    // 打开即默认最多数量（仍可用滑块往回调）。内部：标题 → 数量 → 剩余额度 → 滑块 → 购买 → 看广告送6个。
+    const PB = { x: 34, y: 176, w: 306, h: 258 }
     L.buyBox = PB
-    L.buyClose = { x: PB.x + PB.w - 40, y: PB.y + 10, w: 32, h: 32 }
-    L.buyQtyBox = { x: PB.x + 24, y: PB.y + 68, w: PB.w - 48, h: 64 } // 数量大数字显示
-    L.buySlider = { x: PB.x + 30, y: PB.y + 160, w: PB.w - 60, h: 12 } // 可拖动滑块轨道
-    L.buyMaxBtn = { x: PB.x + 24, y: PB.y + 186, w: PB.w - 48, h: 34 } // 一键「最多」按钮
-    L.buyConfirm = { x: PB.x + 24, y: PB.y + 244, w: PB.w - 48, h: 38 } // 购买确认按钮
+    L.buyClose = { x: PB.x + PB.w - 38, y: PB.y + 8, w: 30, h: 30 }
+    L.buyQtyBox = { x: PB.x + 18, y: PB.y + 62, w: PB.w - 36, h: 54 } // 数量大数字显示
+    L.buySlider = { x: PB.x + 26, y: PB.y + 140, w: PB.w - 52, h: 12 } // 可拖动滑块轨道
+    L.buyConfirm = { x: PB.x + 18, y: PB.y + 172, w: PB.w - 36, h: 32 } // 购买确认按钮
+    L.buyAdBtn = { x: PB.x + 18, y: PB.y + 210, w: PB.w - 36, h: 30 } // 看广告白送 6 个（L2/L3 分开）
     // 选材料行：铁律——两关整体都与棋盘/其他模块同宽同中心（x=12,w=351）。
     // 底板拆成左右两个独立框（中间留 8px 间隙）：左边材料区棕边奶油底，右边目标区金色边框；不画箭头。
     // dropPanel 仍保留为整体范围，供新手引导高亮使用。
@@ -719,6 +765,16 @@ const scene = {
       L.funcs.push(r)
     }
     this.L = L
+  },
+
+  // 逻辑坐标 → 棋盘格；未命中返回 null。动画期缓冲与正常投放共用同一命中判定，避免两处解析不一致。
+  cellAt(lx, ly) {
+    for (let r = 0; r < this.grid.length; r++) {
+      for (let c = 0; c < this.grid.length; c++) {
+        if (ui.hit(this.L.cells[r][c], lx, ly)) return { row: r, col: c }
+      }
+    }
+    return null
   },
 
   canDrop(lv) {
@@ -800,6 +856,8 @@ const scene = {
     }
     // 打乱淡入
     if (this.shuffleT > 0) this.shuffleT = Math.max(0, this.shuffleT - dt)
+    // 缓冲投放间隔门闩：每帧递减，归零后 flush 才允许消费下一格（在 update 末尾 flush 之前）
+    if (this.pendingDropGapT > 0) this.pendingDropGapT = Math.max(0, this.pendingDropGapT - dt)
     // 飘字
     for (let i = this.floats.length - 1; i >= 0; i--) {
       this.floats[i].life -= dt
@@ -844,6 +902,8 @@ const scene = {
     this.timeShakeT += dt
     // 顾客抢货计时
     this.updateCustomer(dt)
+    // 动画期缓冲的棋盘投放：三种锁（合成/打乱/抢货）都解除且仍可玩时，才走正常 doDrop 消费
+    this.flushPendingDrop()
   },
 
   addFloat(x, y, text, color, size) {
@@ -1092,6 +1152,9 @@ const scene = {
   },
 
   // ---------- 投放 ----------
+  // 普通投放：校验通过后落子、建连锁动画（无合成则立即结算）。
+  // 动画期缓冲的格子在 flushPendingDrop 里逐帧分次调用本方法，每格都走这条完整路径，
+  // 同一时刻只有一个投放动画在跑，不会互相覆盖 anim/animSteps。
   doDrop(row, col) {
     // 实操关拦截：只有「正确目标格 + L1 + 空格 + 四方向连通可合成」才放行，其余一律恢复局面且零消耗
     const isPractice = this.guideIdx === 1
@@ -1139,6 +1202,35 @@ const scene = {
     }
     // 当前等级次数用完，自动切回 L1
     if (lv > 1 && this.dropCounts[lv] <= 0) this.selLevel = 1
+  },
+
+  // 动画期缓冲投放的消费：队列只存格子坐标，不存等级——等级取「执行那一刻」的 selLevel。
+  // 合法性（格子是否仍为空、当前等级是否还有次数、快照 push）全部交回 doDrop 以正常流程重新校验，
+  // 不满足就安静丢弃（doDrop 内部仅在次数耗尽时给轻提示），绝不直接写 grid。
+  // 逐帧分次消费：每帧只取队首一格走完整 doDrop（投放音/果冻/合成动画/飘字全都有），剩余格留在队列
+  // 等下一格动画播完再消费——所以每格都是一个接一个带动画落下，不会同帧瞬间一起弹出。
+  flushPendingDrop() {
+    const q = this.pendingDrops
+    if (!q || q.length === 0) return
+    // 水平间隔门闩未到点：整队保留，让刚落下的那一格（尤其孤立格）在视觉上先站稳
+    if (this.pendingDropGapT > 0) return
+    // 动画类锁未解除：整队保留，等锁解除的那一帧再消费
+    if (this.anim || this.shuffleT > 0 || this.stealAnim) return
+    // 非游戏态（弹窗/购买面板/广告/开场/引导/毕业/结算/十字复活/交换态）：整队作废，绝不延后误投放
+    if (this.modal || this.buyPanel || this.adSim || this.intro || this.graduate ||
+        this.runOver || this.guideIdx >= 0 || this.crossPick || this.swapMode) {
+      this.pendingDrops = []
+      return
+    }
+    // 只取队首一格并立刻 return：本帧绝不消费第二格。每次 doDrop 都会用自己的 steps/anim
+    // 覆盖旧状态（一次只有一个动画在跑），无需手动清 animSteps，也不会串账。
+    const cell = q.shift()
+    this.doDrop(cell.row, cell.col)
+    // 置上门闩：合成格自带动画会把这段时间自然吃掉（动画结束前门闩早已归零），
+    // 只有无合成的孤立格才真正靠它拉开 90ms 水平间隔，逐个落下而非一起弹出。
+    this.pendingDropGapT = PENDING_DROP_GAP
+    // 本次投放若达成关卡目标/满盘弹窗或本局结束，剩余缓冲整队作废，避免弹窗关闭后突然落子
+    if (this.modal || this.runOver || this.graduate) this.pendingDrops = []
   },
 
   // ---------- 引导第2步：实操教学关 ----------
@@ -1192,15 +1284,33 @@ const scene = {
   // ---------- 金币购买投放物（仅 L2/L3） ----------
   canBuy(lv) { return (this.cfg.buyLevels || []).indexOf(lv) >= 0 },
 
-  // 打开批量购买面板（数字键盘 + 滑块 + 一键最多），不占用通用弹窗，避免误触棋盘
+  // 本关本等级还能买几个（限购只计「买来的」；每局送的 1 个和看广告送的 6 个都不占额度）
+  buyLeft(lv) {
+    const cap = (BUY_LIMIT_PER_RUN[this.level] || {})[lv]
+    if (cap == null) return 0
+    const bought = (this.boughtCounts && this.boughtCounts[lv]) || 0
+    return Math.max(0, cap - bought)
+  },
+
+  // 打开批量购买面板（滑块 + 一键最多），不占用通用弹窗，避免误触棋盘
   openBuyModal(lv) {
     if (!this.canBuy(lv)) return
+    const left = this.buyLeft(lv)
+    if (left <= 0) {
+      SM.G.showText('本局' + logic.LEVELS[lv].name + '买满啦，先合成几根吧～')
+      return
+    }
     const price = BUY_PRICES[lv]
+    const byCoin = Math.floor((store.state.mergeCoins || 0) / price)
+    // 打开即默认最多（主理人 2026-12-16 拍板，「最多」按钮已删）：钱够且没买满就一次买完；
+    // 钱不够仍给 1，确认时弹金币广告窗。滑块可往下回调。
+    const maxQty = Math.max(1, Math.min(byCoin, left, BUY_QTY_MAX))
     this.buyPanel = {
       lv: lv,
       price: price,
-      qty: 1, // 当前数量
-      maxAffordable: Math.max(1, Math.floor((store.state.mergeCoins || 0) / price)) // 钱够买的最多个数
+      qty: maxQty, // 当前数量 = 可买上限，点开即最多
+      buyLeft: left, // 本局剩余可买（显示 + 上限）
+      maxAffordable: maxQty
     }
     audio.play('flip')
   },
@@ -1214,7 +1324,7 @@ const scene = {
     const s = this.L.buySlider
     const ratio = Math.max(0, Math.min(1, (lx - s.x) / s.w))
     const n = Math.round(1 + ratio * Math.max(0, p.maxAffordable - 1))
-    p.qty = Math.max(1, Math.min(n, BUY_QTY_MAX))
+    p.qty = Math.max(1, Math.min(n, p.maxAffordable, BUY_QTY_MAX))
   },
 
   handleBuyPanelTouch(lx, ly, isMove) {
@@ -1230,12 +1340,7 @@ const scene = {
     if (isMove) return // 其余区域拖动不响应
     // 关闭
     if (ui.hit(L.buyClose, lx, ly)) { this.closeBuyPanel(); return }
-    // 一键最多 = 当前金币能买的最多个数（若钱不够买 1 个则最多按钮给 1）
-    if (ui.hit(L.buyMaxBtn, lx, ly)) {
-      p.qty = Math.max(1, Math.min(p.maxAffordable, BUY_QTY_MAX))
-      audio.play('flip')
-      return
-    }
+    // 「最多」按钮已删：打开面板即默认最多数量，数量只由滑块往下调
     // 确认购买
     if (ui.hit(L.buyConfirm, lx, ly)) {
       const qty = p.qty, lv = p.lv
@@ -1243,25 +1348,81 @@ const scene = {
       this.buyDrop(lv, qty) // 钱不够会弹金币广告窗（面板先关，广告窗正常覆盖）
       return
     }
+    // 看广告白送 6 个：面板保留，领完直接可用
+    if (ui.hit(L.buyAdBtn, lx, ly)) { this.openAdDropModal(p.lv); return }
     // 点面板外：关闭
     if (!ui.hit(L.buyBox, lx, ly)) this.closeBuyPanel()
   },
 
-  // qty 默认 1；批量购买按 单价×数量 一次扣款，不足则整单不买、弹同款金币广告窗
+  // qty 默认 1；按 单价×数量 一次扣款，不足则整单不买、弹同款金币广告窗。
+  // 二次校验本局限购（防止直接调用 buyDrop 绕过面板上限）；超出部分自动砍掉，不额外扣钱。
   buyDrop(lv, qty) {
     if (!this.canBuy(lv)) return
-    const n = Math.max(1, Math.floor(qty || 1))
+    const left = this.buyLeft(lv)
+    if (left <= 0) {
+      SM.G.showText('本局' + logic.LEVELS[lv].name + '买满啦～')
+      return
+    }
+    const n = Math.max(1, Math.min(Math.floor(qty || 1), left, BUY_QTY_MAX))
     const cost = BUY_PRICES[lv] * n
     if (!store.spendMergeCoins(cost)) {
       SM.G.showText('金币不够，看段广告或先合成几根肠吧～')
       this.openCoinAdModal() // 钱不够 → 同款金币广告弹窗（每次确认才扣广告次数）
       return
     }
+    if (!this.boughtCounts) this.boughtCounts = {}
+    this.boughtCounts[lv] = (this.boughtCounts[lv] || 0) + n // 限购计数：只累计买来的
     this.dropCounts[lv] += n
     currentRun.specialDropCounts = this.dropCounts // 同步每局运行态
     this.selLevel = lv // 买完直接选中，方便连续投放
     audio.play('perfect')
     SM.G.showText('买到 ' + n + ' 个' + logic.LEVELS[lv].name + '（L' + lv + '）')
+  },
+
+  // ---------- 看广告直接送肠（L2/L3 分开，各 1 次送 6 个） ----------
+  canGetAdDrop(lv) {
+    return this.canBuy(lv) && ((this.adDropUsed && this.adDropUsed[lv]) || 0) < AD_DROP_CAP
+  },
+
+  openAdDropModal(lv) {
+    if (!this.canBuy(lv)) return
+    const used = (this.adDropUsed && this.adDropUsed[lv]) || 0
+    if (used >= AD_DROP_CAP) {
+      SM.G.showText('本局' + logic.LEVELS[lv].name + '广告赠送已领过啦')
+      return
+    }
+    const self = this
+    this.openModal({
+      title: '白送 ' + AD_DROP_GAIN + ' 个' + logic.LEVELS[lv].name,
+      lines: [
+        '看一段广告，直接送 ' + AD_DROP_GAIN + ' 个' + logic.LEVELS[lv].name + '（L' + lv + '）。',
+        '赠送不占购买次数；L2 / L3 每级每局各领 1 次。'
+      ],
+      confirmLabel: '看广告 · 得 ' + AD_DROP_GAIN + ' 个', confirmColor: '#e0452f', cancelLabel: '暂不',
+      dismissOnOutside: true,
+      onConfirm: function () { self.startAdDrop(lv) }
+    })
+  },
+
+  startAdDrop(lv) {
+    const self = this
+    const grant = function () {
+      self.adSim = null
+      if (!self.adDropUsed) self.adDropUsed = {}
+      self.adDropUsed[lv] = (self.adDropUsed[lv] || 0) + 1
+      // 直接进投放次数：赠送不写 boughtCounts，所以不占每局购买限购额度
+      self.dropCounts[lv] += AD_DROP_GAIN
+      currentRun.specialDropCounts = self.dropCounts
+      self.selLevel = lv // 领完直接选中，方便马上投放
+      SM.G.showText('+' + AD_DROP_GAIN + ' 个' + logic.LEVELS[lv].name + '（赠送，不占购买次数）')
+      audio.play('perfect')
+    }
+    const fail = function () {
+      self.adSim = null
+      SM.G.showText('广告未看完，赠送的肠没到账')
+    }
+    requestAdReward(grant, fail)
+    this.adSim = { t: hasRealAd() ? -1 : SIM_AD_SECONDS, skill: 'drop' + lv }
   },
 
   // ---------- 辅助功能 ----------
@@ -1889,13 +2050,10 @@ const scene = {
     }
     ctx.restore()
 
-    // 阶段2：手绘手指从右下指向目标 + 「这是目标」气泡；阶段3 渐隐
-    const pointT = t - INTRO_SHOW_SEC
-    if (pointT > 0.12 && t < INTRO_SHOW_SEC + INTRO_POINT_SEC + INTRO_FLY_SEC * 0.55) {
-      const fade = t > INTRO_SHOW_SEC + INTRO_POINT_SEC
-        ? Math.max(0, 1 - (t - INTRO_SHOW_SEC - INTRO_POINT_SEC) / (INTRO_FLY_SEC * 0.55)) : 1
+    // 手绘手指 + 「这是本关目标！」气泡：与白卡共用 cardAlpha，同步淡入、同步淡出
+    if (cardAlpha > 0) {
       ctx.save()
-      ctx.globalAlpha = fade
+      ctx.globalAlpha = cardAlpha
       // 气泡：卡片内上方（气泡底+尖角不遮挡香肠顶部）
       const bw = 176, bh = 46, bx = cardCX - bw / 2, by = cardY + 14
       ui.fillRR(ctx, bx, by, bw, bh, 16, '#fff6e8')
@@ -1929,20 +2087,23 @@ const scene = {
     ui.strokeRR(ctx, B.x, B.y, B.w, B.h, 20, WARM.brown, 2)
     // 关闭
     fatBtn(ctx, L.buyClose.x, L.buyClose.y, L.buyClose.w, L.buyClose.h, '#c9b8a6', WARM.brown, '×', 18)
-    // 标题 + 副标题
-    fatTitle(ctx, '购买' + logic.LEVELS[p.lv].name, BW / 2, B.y + 34, 20)
-    ui.text(ctx, '单价 ' + p.price + ' 金币 · 当前金币 ' + (store.state.mergeCoins || 0),
-      BW / 2, B.y + 56, { size: 12, color: WARM.brown, align: 'center', baseline: 'middle' })
+    // 标题 + 副标题（面板收紧后字号同步缩一档）
+    fatTitle(ctx, '购买' + logic.LEVELS[p.lv].name, BW / 2, B.y + 28, 18)
+    ui.text(ctx, '单价 ' + p.price + ' 金币 · 金币 ' + (store.state.mergeCoins || 0),
+      BW / 2, B.y + 50, { size: 11, color: WARM.brown, align: 'center', baseline: 'middle' })
     // 数量显示框（大字）
     const q = L.buyQtyBox
     ui.fillRR(ctx, q.x, q.y, q.w, q.h, 12, '#fff9ef')
     ui.strokeRR(ctx, q.x, q.y, q.w, q.h, 12, WARM.gold, 2)
-    ui.text(ctx, String(p.qty), q.x + q.w / 2 - 12, q.y + q.h / 2, {
-      size: 30, weight: 'bold', color: WARM.brownDeep, align: 'center', baseline: 'middle'
+    ui.text(ctx, String(p.qty), q.x + q.w / 2 - 14, q.y + q.h / 2, {
+      size: 27, weight: 'bold', color: WARM.brownDeep, align: 'center', baseline: 'middle'
     })
-    ui.text(ctx, '个', q.x + q.w / 2 + 34, q.y + q.h / 2, {
-      size: 14, color: WARM.brown, align: 'center', baseline: 'middle'
+    ui.text(ctx, '个', q.x + q.w / 2 + 28, q.y + q.h / 2, {
+      size: 13, color: WARM.brown, align: 'center', baseline: 'middle'
     })
+    // 本局剩余可买额度（赠送的那颗不占额度；看广告可 +6）
+    ui.text(ctx, '本局还可买 ' + p.buyLeft + ' 个', BW / 2, q.y + q.h + 10,
+      { size: 11, color: WARM.brown, align: 'center', baseline: 'middle' })
     // 滑块轨道 + 圆形滑块
     const s = L.buySlider
     const denom = Math.max(1, p.maxAffordable - 1)
@@ -1957,15 +2118,19 @@ const scene = {
     ctx.lineWidth = 2
     ctx.strokeStyle = WARM.brown
     ctx.stroke()
-    // 一键最多（滑块两侧刻度数字与数字键盘已删，界面只留滑块 + 最多 + 购买）
-    fatBtn(ctx, L.buyMaxBtn.x, L.buyMaxBtn.y, L.buyMaxBtn.w, L.buyMaxBtn.h,
-      '#ffb74d', '#d2882b', '最多 · ' + p.maxAffordable + ' 个', 14)
-    // 确认购买（显示总价）
+    // 确认购买（显示总价；点开面板即默认最多，无「最多」按钮）
     const cost = p.qty * p.price
     const afford = store.state.mergeCoins >= cost
     fatBtn(ctx, L.buyConfirm.x, L.buyConfirm.y, L.buyConfirm.w, L.buyConfirm.h,
       afford ? '#ff9a4d' : '#c9b8a6', afford ? '#c9601f' : '#9c8772',
-      '购买 ' + p.qty + ' 个 · ' + cost + ' 金币', 15)
+      '购买 ' + p.qty + ' 个 · ' + cost + ' 金币', 14)
+    // 看广告白送 6 个（两级分开领；领过置灰）
+    const adUsed = (this.adDropUsed && this.adDropUsed[p.lv]) || 0
+    const adFull = adUsed >= AD_DROP_CAP
+    fatBtn(ctx, L.buyAdBtn.x, L.buyAdBtn.y, L.buyAdBtn.w, L.buyAdBtn.h,
+      adFull ? '#c9b8a6' : '#a5673f', adFull ? '#9c8772' : WARM.brown,
+      adFull ? '本级本局已领 ' + AD_DROP_GAIN + ' 个'
+        : '看广告 · 得 ' + AD_DROP_GAIN + ' 个' + logic.LEVELS[p.lv].name, 13)
   },
 
   renderHeader(ctx) {
@@ -2141,9 +2306,10 @@ const scene = {
       // L2/L3 购买＋：和功能按钮次数角标同锚点——红底圆形(r) + 白＋，一半探出格子外
       if (r.buyR) {
         const b = r.buyR
-        const afford = store.state.mergeCoins >= BUY_PRICES[lv]
+        const left = this.buyLeft(lv) // 本局买满后角标置灰打勾，不再引导点击
+        const afford = store.state.mergeCoins >= BUY_PRICES[lv] && left > 0
         ui.fillRR(ctx, b.x, b.y, b.w, b.h, b.r || 4, afford ? '#e0452f' : '#b9a79a')
-        ui.text(ctx, '+', b.cx, b.cy + 0.5, {
+        ui.text(ctx, left > 0 ? '+' : '✓', b.cx, b.cy + 0.5, {
           size: 11, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
         })
       }
@@ -2797,7 +2963,13 @@ const scene = {
     const t = this.adSim.t
     const label = t < 0 ? '广告加载中…' : '广告播放中… ' + Math.max(0, t).toFixed(1) + 's'
     ui.text(ctx, label, BW / 2, by + 48, { size: 18, weight: 'bold', color: '#7a3f22', align: 'center', baseline: 'middle' })
-    ui.text(ctx, '看完即可获得 1 次机会', BW / 2, by + 82, { size: 13, color: '#8a5a2b', align: 'center', baseline: 'middle' })
+    const sk = String(this.adSim.skill || '')
+    const adLv = parseInt(sk.slice(4), 10)
+    const rewardTip = sk === 'coin' ? '看完即可领 ' + COIN_AD_REWARD + ' 金币'
+      : sk.indexOf('drop') === 0 && logic.LEVELS[adLv]
+        ? '看完即可得 ' + AD_DROP_GAIN + ' 个' + logic.LEVELS[adLv].name
+        : '看完即可获得 1 次机会'
+    ui.text(ctx, rewardTip, BW / 2, by + 82, { size: 13, color: '#8a5a2b', align: 'center', baseline: 'middle' })
     ctx.restore()
   },
 
@@ -2830,15 +3002,15 @@ const scene = {
     // 1) 广告遮罩：全部吞掉
     if (this.adSim) return
 
-    // 2) 购买面板：独占触摸，拖动结束只收尾不重复处理
+    // 2) 弹窗：优先于购买面板（面板内点「看广告 +6」会开确认窗，必须能点到）
+    if (this.modal) { this.handleModalTouch(lx, ly); return }
+
+    // 3) 购买面板：独占触摸，拖动结束只收尾不重复处理
     if (this.buyPanel) {
       if (this.buyDragging) { this.buyDragging = false; return }
       this.handleBuyPanelTouch(lx, ly, false)
       return
     }
-
-    // 3) 弹窗
-    if (this.modal) { this.handleModalTouch(lx, ly); return }
 
     // 3a) 满盘复活：十字选择态独占触摸，点棋盘任意格以其为中心清除整行整列
     if (this.crossPick) {
@@ -2914,8 +3086,20 @@ const scene = {
       return
     }
 
-    // 4) 连锁动画 / 打乱动画 / 抢货手动画期间锁输入
-    if (this.anim || this.shuffleT > 0 || this.stealAnim) return
+    // 4) 连锁 / 打乱 / 抢货动画期间：功能键、按钮、弹窗照旧吞掉；只有「棋盘投放点击」进缓冲，
+    //    动画结束由 flushPendingDrop 走正常 doDrop 执行——手速快时连点多个格也不再被无声吞掉。
+    if (this.anim || this.shuffleT > 0 || this.stealAnim) {
+      if (!this.swapMode) {
+        const cell = this.cellAt(lx, ly)
+        if (cell) {
+          if (!this.pendingDrops) this.pendingDrops = []
+          // 队列满：丢最早的（等得最久、最可能已被连锁占格），保留最近 3 次意图
+          if (this.pendingDrops.length >= PENDING_DROP_CAP) this.pendingDrops.shift()
+          this.pendingDrops.push(cell)
+        }
+      }
+      return
+    }
 
     // 5) 暂停按钮（时间条右侧）
     if (ui.hit(this.L.pauseBtn, lx, ly)) { this.openPauseModal(); return }

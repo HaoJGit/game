@@ -234,7 +234,7 @@ guard('新规则：L2/L3/L4/L5/L6各1个、L7不给、L2/L3可买', function () 
   scene.up(s7.x + s7.w / 2, s7.y + s7.h / 2)
   if (scene.placedCount !== placed || scene.selLevel === 7) throw new Error('L7 不应被选中/投放')
 })
-guard('金币购买面板：滑块 + 一键最多 + 批量扣款（数字键盘已删）', function () {
+guard('金币购买面板：滑块 + 点开即最多 + 批量扣款（最多/数字键盘已删）', function () {
   scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
   store.state.mergeCoins = 100
   scene.buildLayout()
@@ -243,17 +243,19 @@ guard('金币购买面板：滑块 + 一键最多 + 批量扣款（数字键盘�
   scene.up(b2.x + b2.w / 2, b2.y + b2.h / 2)
   if (!scene.buyPanel || scene.buyPanel.lv !== 2) throw new Error('应打开 L2 购买面板')
   if (scene.modal) throw new Error('购买面板不应占用通用弹窗')
-  if (scene.buyPanel.maxAffordable !== Math.floor(100 / scene.BUY_PRICES[2]))
-    throw new Error('最多按钮应按当前金币计算可买数量')
+  const cap2 = scene.BUY_LIMIT_PER_RUN[2][2]
+  if (scene.buyPanel.maxAffordable !== Math.min(Math.floor(100 / scene.BUY_PRICES[2]), cap2))
+    throw new Error('最多按钮应取「金币可买数」与「本局剩余额度」的较小值')
   // 数字键盘与滑块两侧刻度数字已删（主理人 2026-12-14 拍板）
   if (scene.L.buyKeys) throw new Error('buyKeys 应彻底删除')
   const srcPanel = require('fs').readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
   if (/L\.buyKeys|setBuyQty\(/.test(srcPanel)) throw new Error('数字键盘实现应彻底删除')
-  // 一键最多 → 数量=钱够买的最多个数
-  const mx = scene.L.buyMaxBtn
-  scene.up(mx.x + mx.w / 2, mx.y + mx.h / 2)
-  const maxN = Math.floor(100 / scene.BUY_PRICES[2])
-  if (scene.buyPanel.qty !== maxN) throw new Error('最多按钮应设为 ' + maxN + '，实际 ' + scene.buyPanel.qty)
+  if (srcPanel.indexOf('buyMaxBtn') >= 0) throw new Error('「最多」按钮实现应彻底删除')
+  // 点开即默认最多（「最多」按钮已删）
+  const maxN = Math.min(Math.floor(100 / scene.BUY_PRICES[2]), cap2)
+  if (scene.L.buyMaxBtn) throw new Error('购买面板不应再有「最多」按钮')
+  if (scene.buyPanel.qty !== maxN)
+    throw new Error('打开面板应默认最多 ' + maxN + ' 个，实际 ' + scene.buyPanel.qty)
   // 滑块拖到中点 → 数量随比例变化（且不超过最多）
   const s = scene.L.buySlider
   scene.down(s.x + s.w / 2, s.y + s.h / 2)
@@ -270,13 +272,16 @@ guard('金币购买面板：滑块 + 一键最多 + 批量扣款（数字键盘�
   if (store.state.mergeCoins !== coinsBefore - scene.BUY_PRICES[2] * qtyBuy)
     throw new Error('应一次扣 单价×数量')
   if (scene.selLevel !== 2) throw new Error('买完应自动选中 L2')
-  // 关闭按钮可关面板
+  // 关闭按钮可关面板（上一步已把 L2 买满，清计数模拟新局再打开）
+  scene.boughtCounts = {}
   scene.openBuyModal(2)
   const cl = scene.L.buyClose
   scene.up(cl.x + cl.w / 2, cl.y + cl.h / 2)
   if (scene.buyPanel) throw new Error('关闭按钮应关掉面板')
-  // 单次上限
-  if (scene.BUY_QTY_MAX !== 999) throw new Error('单次上限应为 999')
+  // 单次不再限 10 个；999 只作兜底防手滑
+  if (scene.BUY_QTY_MAX !== 999) throw new Error('单次兜底上限应为 999')
+  if (scene.BUY_LIMIT_PER_RUN[1][2] !== 4 || scene.BUY_LIMIT_PER_RUN[2][2] !== 24
+    || scene.BUY_LIMIT_PER_RUN[2][3] !== 16) throw new Error('每局限购数值不符')
   // 面板无广告引导文案（渲染文本里不出现「看广告领」）
   scene.openBuyModal(2)
   const texts = []
@@ -285,6 +290,87 @@ guard('金币购买面板：滑块 + 一键最多 + 批量扣款（数字键盘�
   scene.renderBuyPanel(spy)
   if (texts.join('').indexOf('看广告领') >= 0) throw new Error('购买面板不应再引导看广告')
   scene.buyPanel = null; scene.modal = null
+  scene.render(ctx)
+})
+guard('本轮㉖-2：买肠每局限购（第一关L2≤4 / 第二关L2≤24、L3≤16；单次不限10个）', function () {
+  scene.resetRun()
+  scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
+  store.state.mergeCoins = 10000
+  // 第二关 L2：钱够且没买满就能一次买 24 个（原「单次≤10」已撤销）
+  scene.openBuyModal(2)
+  if (!scene.buyPanel) throw new Error('应能打开 L2 购买面板')
+  if (scene.buyPanel.buyLeft !== 24) throw new Error('第二关 L2 本局额度应为 24')
+  if (scene.buyPanel.maxAffordable !== 24)
+    throw new Error('第二关 L2 单次应可买 24 个，实际 ' + scene.buyPanel.maxAffordable)
+  if (scene.buyPanel.qty !== 24) throw new Error('打开面板应默认最多 24 个')
+  const cf = scene.L.buyConfirm
+  scene.up(cf.x + cf.w / 2, cf.y + cf.h / 2)
+  if (scene.boughtCounts[2] !== 24) throw new Error('本局累计购买应为 24')
+  if (scene.dropCounts[2] !== 25) throw new Error('赠送 1 个 + 买 24 个 = 25')
+  // 买满后再点＋：面板不开，也不扣钱
+  const coinsAfter = store.state.mergeCoins
+  scene.openBuyModal(2)
+  if (scene.buyPanel) throw new Error('买满后不应再开购买面板')
+  if (store.state.mergeCoins !== coinsAfter) throw new Error('买满后不应扣钱')
+  // 直接调 buyDrop 绕过面板同样被限购拦住
+  scene.buyDrop(2, 5)
+  if (scene.boughtCounts[2] !== 24) throw new Error('buyDrop 应受本局限购二次校验')
+  // 第二关 L3 限 16，单次同样不设 10 个上限
+  scene.openBuyModal(3)
+  if (!scene.buyPanel || scene.buyPanel.maxAffordable !== 16) throw new Error('第二关 L3 应一次可买 16 个')
+  if (scene.buyPanel.qty !== 16) throw new Error('第二关 L3 打开即默认 16 个')
+  scene.up(scene.L.buyConfirm.x + scene.L.buyConfirm.w / 2, scene.L.buyConfirm.y + scene.L.buyConfirm.h / 2)
+  if (scene.boughtCounts[3] !== 16) throw new Error('第二关 L3 累计购买应为 16')
+  // 换局重置：第一关 L2 只让买 4 个（即使一次请求 10 个也砍到 4）
+  scene.startLevel(1)
+  scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
+  if (scene.boughtCounts[2] != null) throw new Error('新局购买计数应清零')
+  scene.buyDrop(2, 10)
+  if (scene.boughtCounts[2] !== 4 || scene.dropCounts[2] !== 5)
+    throw new Error('第一关 L2 应限购 4 个（赠送 1 + 买 4 = 5）')
+  scene.openBuyModal(2)
+  if (scene.buyPanel) throw new Error('第一关 L2 买满后不应再开面板')
+  scene.buyPanel = null; scene.modal = null
+  store.state.mergeCoins = 100
+  scene.render(ctx)
+})
+guard('本轮㉖-3：看广告白送6个肠（L2/L3分开、不占限购、每级每局1次）+ 面板收紧', function () {
+  scene.resetRun()
+  scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null; scene.adSim = null; scene.intro = null
+  const coinsBefore = store.state.mergeCoins
+  if (scene.AD_DROP_GAIN !== 6 || scene.AD_DROP_CAP !== 1) throw new Error('广告送肠常量不符')
+  // 面板缩小 + 广告入口
+  const B = scene.L.buyBox
+  if (B.w > 310 || B.h > 295) throw new Error('购买面板应收紧，当前 ' + B.w + '×' + B.h)
+  if (!scene.L.buyAdBtn) throw new Error('购买面板缺「看广告送肠」按钮')
+  // 面板内点入口 → 确认窗（弹窗须优先于面板才能点到）
+  scene.openBuyModal(2)
+  scene.up(scene.L.buyAdBtn.x + scene.L.buyAdBtn.w / 2, scene.L.buyAdBtn.y + scene.L.buyAdBtn.h / 2)
+  if (!scene.modal || scene.modal.m.title.indexOf('白送 6 个') < 0)
+    throw new Error('应弹出白送肠确认窗（弹窗需优先于购买面板）')
+  scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
+  advance(SIM_SECONDS() + 0.3)
+  if (scene.adSim) throw new Error('广告结束后遮罩应清掉')
+  if (scene.dropCounts[2] !== 7) throw new Error('L2 应=赠送1+广告6=7，实际 ' + scene.dropCounts[2])
+  if ((scene.boughtCounts[2] || 0) !== 0) throw new Error('广告赠送不应计入购买限购额度')
+  if (scene.buyLeft(2) !== 24) throw new Error('广告赠送不应挤占购买额度，仍应可买 24 个')
+  if ((scene.adUsed.coin || 0) !== 0 || (scene.adUsed.hint || 0) !== 0) throw new Error('不应占用技能/金币广告次数')
+  if (store.state.mergeCoins !== coinsBefore) throw new Error('广告送肠不应扣金币')
+  if (scene.selLevel !== 2) throw new Error('领完应自动选中 L2')
+  // 本级再领被拦
+  scene.openAdDropModal(2)
+  if (scene.modal) throw new Error('本级每局只领 1 次，第二次应被拦')
+  // L3 独立可领
+  scene.openAdDropModal(3)
+  if (!scene.modal) throw new Error('L3 应独立可领 1 次')
+  scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
+  advance(SIM_SECONDS() + 0.3)
+  if (scene.dropCounts[3] !== 7 || (scene.boughtCounts[3] || 0) !== 0)
+    throw new Error('L3 应=1+6=7，且赠送不占额度')
+  // 换局重置
+  scene.startLevel(1)
+  if (scene.adDropUsed[2] != null) throw new Error('新局广告赠送计数应清零')
+  scene.buyPanel = null; scene.modal = null; scene.adSim = null
   scene.render(ctx)
 })
 guard('store API：spendMergeCoins 仅余额足时扣款', function () {
@@ -1449,7 +1535,7 @@ guard('本轮㉓-5：称号铺场景（注册 / 渲染 / 购买 / 装备 / 返�
   SM.switch('merge'); scene.render(ctx)
 })
 
-guard('本轮㉓-6：首页图鉴+日历卡布局（单行不换行 / 称号入口 / 主按钮在屏内）', function () {
+guard('本轮㉓-6：首页图鉴+日历卡布局（本地存档 / 称号入口 / 主按钮在屏内）', function () {
   const menu = require('../js/scenes/menu.js')
   menu.enter({})
   const ctx2 = Object.create(ctx)
@@ -1459,15 +1545,18 @@ guard('本轮㉓-6：首页图鉴+日历卡布局（单行不换行 / 称号入�
   if (!menu.L.merge) throw new Error('首页缺开始摆摊按钮')
   if (menu.L.shop) throw new Error('旧皮肤铺入口不应残留')
   if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页应有图鉴+日历两张卡')
+  if (menu.L.cards[0].type !== 'codex' || menu.L.cards[1].type !== 'calendar')
+    throw new Error('首页卡片顺序应为图鉴→日历')
   // 主按钮在屏幕内
   if (menu.L.merge.y + menu.L.merge.h > 667) throw new Error('开始摆摊按钮溢出屏幕')
   // 源码：称号入口跳 titleShop，且无换行绘制（wrapLines）在图鉴/日历里
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
   if (src.indexOf("G.go('titleShop')") < 0) throw new Error('称号入口未跳 titleShop')
-  if (src.indexOf('renderCodex') < 0 || src.indexOf('renderCalendar') < 0) throw new Error('首页缺图鉴/日历绘制')
-  const codexSeg = src.slice(src.indexOf('renderCodex('), src.indexOf('renderCalendar('))
-  if (codexSeg.indexOf('wrapLines') >= 0) throw new Error('图鉴卡不应有换行绘制')
+  if (src.indexOf('renderCodex') < 0) throw new Error('合成图鉴卡应已恢复')
+  if (src.indexOf('renderCalendar') < 0) throw new Error('首页缺出摊日历绘制')
+  if (src.indexOf('renderProgress') >= 0) throw new Error('通关进度卡（全服云统计）应已回退删除')
+  if (src.indexOf('cloud') >= 0) throw new Error('首页不应残留云端引用')
   // 称号入口点击
   let target = null
   const g = SM.G; const oldGo = g.go; g.go = function (n) { target = n }
@@ -1482,7 +1571,10 @@ guard('本轮㉔：首页整体下移 + 游玩界面展示当前称号', functio
   menu.enter({})
   menu.render(ctx)
   const H = SM.G.H || 667
+  // 图鉴+日历两卡布局：主按钮须避开刘海、且在日历卡下方
   if (menu.L.merge.y < H * 0.6) throw new Error('首页主按钮仍太靠上: y=' + menu.L.merge.y)
+  if (menu.L.merge.y <= menu.L.cards[0].rect.y + menu.L.cards[0].rect.h)
+    throw new Error('首页主按钮应在日历卡下方')
   if (menu.L.merge.y + menu.L.merge.h > H) throw new Error('首页主按钮溢出屏幕')
 
   const fs = require('fs')
@@ -1515,7 +1607,7 @@ guard('本轮㉕：日历按日期显示最高等级，合成即出摊', functio
   const menu = require('../js/scenes/menu.js')
   menu.enter({})
   menu.render(ctx)
-  if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页卡片布局异常')
+  if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页卡片布局异常（应图鉴+日历两张卡）')
 })
 
 // ===== 金币广告：顶部＋看广告领金币（每局 2 次） =====
@@ -2342,6 +2434,12 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
   const pointM = src.match(/const INTRO_POINT_SEC = ([\d.]+)/)
   if (!showM || parseFloat(showM[1]) !== 0.5) throw new Error('展示时长应为 0.5s')
   if (!pointM || parseFloat(pointM[1]) !== 1) throw new Error('指向时长应为 1s')
+  // 气泡与白卡同步出现/消失（主理人 2026-12-16 拍板）：共用 cardAlpha，不单独延后也不单独淡出
+  const tipSeg = src.slice(src.indexOf('// 手绘手指 + 「这是本关目标！」气泡'), src.indexOf('ctx.restore()\n  },', src.indexOf('// 手绘手指 + 「这是本关目标！」气泡')))
+  if (!tipSeg || tipSeg.indexOf('ctx.globalAlpha = cardAlpha') < 0)
+    throw new Error('气泡应与白卡同步淡入淡出')
+  if (src.indexOf('INTRO_TIP_DELAY_SEC') >= 0 || src.indexOf('pointT > 0.12') >= 0)
+    throw new Error('气泡单独延后的旧逻辑应撤销')
   if (typeof scene.beginIntro !== 'function') throw new Error('缺 beginIntro 触发方法')
   if (src.indexOf('renderIntro(ctx)') < 0) throw new Error('缺 renderIntro 渲染')
   // 飞回段：不再旋转（主理人拍板）+ 落点果冻回弹 + 飞行吸入音效
@@ -2420,10 +2518,10 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
     scene.beginIntro()
     if (!scene.intro || scene.intro.lv !== 3) throw new Error('第一关开场目标应是 L3')
     const before = scene.tonightLeft
-    advance(0.2); scene.render(ctx) // 阶段1：放大
+    advance(0.2); scene.render(ctx) // 阶段1：放大 + 气泡随白卡同步淡入
     if (scene.tonightLeft !== before) throw new Error('开场动画期间倒计时应冻结')
-    advance(1.0); scene.render(ctx) // 阶段2：旋转+手指+气泡（累计 1.2s，展示 0.5s + 指向中）
-    advance(0.4); scene.render(ctx) // 阶段3 飞回（累计 1.6s）：仍在果冻段，不应过早结束
+    advance(1.0); scene.render(ctx) // 累计 1.2s：展示 0.5 + 指向段 0.7
+    advance(0.4); scene.render(ctx) // 累计 1.6s：仍在指向段，动画未结束
     if (!scene.intro) throw new Error('飞回果冻段未走完，不应提前消失')
     // 逐帧推进到动画刚结束的那一帧（intro 分支 return，不扣倒计时）
     let guardN = 0
@@ -2445,10 +2543,289 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
   }
 })
 
+guard('开场目标动画每关只播一次且持久化', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('merge_intro_seen_v1') < 0) throw new Error('缺开场动画持久化 key')
+  // 全局 mock 的 getStorageSync 恒返回 true，无法验证首次语义；这里换成局部 storage
+  const oldGet = wx.getStorageSync, oldSet = wx.setStorageSync
+  const box = {}
+  wx.getStorageSync = function (k) { return Object.prototype.hasOwnProperty.call(box, k) ? box[k] : undefined }
+  wx.setStorageSync = function (k, v) { box[k] = v }
+  scene.beginIntro = realBeginIntro
+  try {
+    scene.startLevel(1)
+    scene.intro = null
+    scene.beginIntro()
+    if (!scene.intro || scene.intro.lv !== 3) throw new Error('第一关首次应播目标动画')
+    scene.intro = null
+    scene.beginIntro()
+    if (scene.intro) throw new Error('第一关第二次不应再播')
+    const marks = box['merge_intro_seen_v1']
+    if (!marks || marks[1] !== true || marks[2]) throw new Error('第一关标记应只记 {1:true}')
+
+    scene.startLevel(2)
+    scene.intro = null
+    scene.beginIntro()
+    if (!scene.intro || scene.intro.lv !== 7) throw new Error('第二关首次应播目标动画')
+    scene.intro = null
+    scene.beginIntro()
+    if (scene.intro) throw new Error('第二关第二次不应再播')
+    if (marks[1] !== true || marks[2] !== true) throw new Error('两关标记应独立叠加为 {1:true,2:true}')
+
+    // 跨局/跨会话：storage 里的标记仍生效
+    scene.startLevel(1)
+    scene.intro = null
+    scene.beginIntro()
+    if (scene.intro !== null) throw new Error('持久化标记应在重进第一关后仍不播')
+  } finally {
+    scene.intro = null
+    scene.beginIntro = function () {}
+    wx.getStorageSync = oldGet
+    wx.setStorageSync = oldSet
+  }
+})
+
 guard('首页主按钮下方无多余小字文案', function () {
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
   if (src.indexOf('合成赚金币') >= 0) throw new Error('首页「合成赚金币…目标 L7」小字应删除')
+})
+
+// ===== P0 手感修复：合成/打乱/抢货动画期间的棋盘投放不再被无声吞掉；逐帧分次落子、每格完整动画 =====
+guard('P0：动画期连点进 FIFO 队列（容量3），锁解除后逐帧分次、每格完整动画消费', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  // 静态锁死：队列机制必须在，旧单槽与旧无条件 return 必须不在。
+  if (src.indexOf('const PENDING_DROP_CAP = 3') < 0)
+    throw new Error('缓冲队列容量应为常量 3')
+  if (src.indexOf('this.pendingDrops.push(cell)') < 0 || src.indexOf('this.pendingDrops.shift()') < 0)
+    throw new Error('动画期棋盘点击应进 FIFO 队列，满队丢最早的')
+  if (src.indexOf('this.pendingDrop = cell') >= 0)
+    throw new Error('旧单槽缓冲仍在')
+  if (src.indexOf('// 4) 连锁动画 / 打乱动画 / 抢货手动画期间锁输入') >= 0)
+    throw new Error('旧的无条件吞点击分支仍在')
+  // 教学实操关的输入锁保守保留，不许被本次改动顺手放开
+  if (src.indexOf('if (this.anim || this.shuffleT > 0 || this.stealAnim) return // 沿用现有动画输入锁') < 0)
+    throw new Error('教学实操关输入锁应保守保留')
+  // 逐帧分次消费：队首 shift、走普通 doDrop；batch 同帧即时结算补丁整体删除。
+  const flushStart = src.indexOf('flushPendingDrop() {')
+  if (flushStart < 0) throw new Error('缺缓冲消费入口 flushPendingDrop')
+  const flushSrc = src.slice(flushStart, src.indexOf('// ---------- 引导第2步'))
+  if (flushSrc.indexOf('const cell = q.shift()') < 0 ||
+      flushSrc.indexOf('this.doDrop(cell.row, cell.col)') < 0)
+    throw new Error('每帧应只 shift 队首一格并走普通 doDrop')
+  if (/for\s*\(/.test(flushSrc))
+    throw new Error('flushPendingDrop 不应有同帧 for 循环批量消费')
+  if (/doDrop\([^)]*,\s*true\s*\)/.test(src) || /doDrop\(row,\s*col,\s*batch\)/.test(src) ||
+      src.indexOf('if (batch)') >= 0 || src.indexOf('batch=true') >= 0)
+    throw new Error('batch 即时结算补丁应彻底删除')
+  if (flushSrc.indexOf('if (this.modal || this.runOver || this.graduate) this.pendingDrops = []') < 0)
+    throw new Error('消费后进入弹窗/结束态应清空剩余队列')
+  // 90ms 水平间隔门闩：常量 / 每帧递减 / flush 拦截 / 消费后置位 / 三处清零。
+  if (src.indexOf('const PENDING_DROP_GAP = 0.09') < 0)
+    throw new Error('缺水平间隔门闩常量 PENDING_DROP_GAP = 0.09')
+  if (src.indexOf('if (this.pendingDropGapT > 0) this.pendingDropGapT = Math.max(0, this.pendingDropGapT - dt)') < 0)
+    throw new Error('update 应在 flush 之前每帧递减门闩')
+  if (flushSrc.indexOf('if (this.pendingDropGapT > 0) return') < 0 ||
+      flushSrc.indexOf('this.pendingDropGapT = PENDING_DROP_GAP') < 0)
+    throw new Error('flush 应受门闩拦截，且消费后重新置位')
+  if ((src.match(/this\.pendingDropGapT = 0/g) || []).length < 3)
+    throw new Error('门闩应在 resetRun/beginIntro/leave 三处清零')
+
+  function clean() {
+    scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
+    scene.adSim = null; scene.intro = null; scene.graduate = false; scene.runOver = false
+    scene.anim = null; scene.shuffleT = 0; scene.stealAnim = null
+    scene.pendingDrops = []; scene.swapMode = false; scene.crossPick = false
+  }
+
+  // ① 连点 3 格（每格都预置两粒 L1，消费时会各自产生合成动画）：动画期只入队不落子。
+  //    初始动画结束的那一帧只消费队首一格并产生新 anim；新动画未结束时后两格绝不提前落下；
+  //    之后每格都在自己那段动画播完后才落下一格，直到队列清空。
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1 // 初始合成落点 (2,2)
+  scene.grid[0][1] = 1; scene.grid[0][2] = 1 // 队首 (0,0) 消费时会合成 L2
+  scene.grid[4][5] = 1; scene.grid[4][6] = 1 // 队中 (4,4)
+  scene.grid[6][1] = 1; scene.grid[6][2] = 1 // 队尾 (6,0)
+  scene.selLevel = 1
+  const placed1 = scene.placedCount, snaps1 = scene.snapshots.length
+  tapCell(2, 2) // 触发 L1→L2 合成动画
+  if (!scene.anim) throw new Error('应进入合成动画')
+  tapCell(0, 0); tapCell(4, 4); tapCell(6, 0)
+  if (scene.pendingDrops.length !== 3)
+    throw new Error('动画期 3 次投放应全部入队，实际 ' + scene.pendingDrops.length)
+  if (scene.grid[0][0] !== 0 || scene.grid[4][4] !== 0 || scene.grid[6][0] !== 0 ||
+      scene.placedCount !== placed1 + 1)
+    throw new Error('消费前不应提前落子')
+  // 单帧推进：直到初始动画结束、flush 消费掉队首那一帧
+  let n = 0
+  while (scene.pendingDrops.length === 3) {
+    if (++n > 40) throw new Error('初始动画迟迟未结束，队列未被消费')
+    scene.update(0.05)
+  }
+  if (scene.pendingDrops.length !== 2)
+    throw new Error('一帧只应消费队首一格，实际剩余 ' + scene.pendingDrops.length)
+  if (scene.grid[0][0] !== 2 || scene.grid[4][4] !== 0 || scene.grid[6][0] !== 0)
+    throw new Error('只应落下并合成队首(0,0)，实际 ' + scene.grid[0][0] + '/' + scene.grid[4][4] + '/' + scene.grid[6][0])
+  if (!scene.anim) throw new Error('队首落子应产生新动画（完整投放/合成效果），不能瞬间结算')
+  if (scene.placedCount !== placed1 + 2 || scene.snapshots.length !== snaps1 + 2)
+    throw new Error('第1格应各计一次投放/快照，实际 placed=' + scene.placedCount + ' snaps=' + scene.snapshots.length)
+  // 新动画未播完（0.18s prepare + 0.38s step，这里只推进 0.15s）：后两格必须原地不动
+  for (let i = 0; i < 3; i++) {
+    scene.update(0.05)
+    if (scene.pendingDrops.length !== 2 || scene.grid[4][4] !== 0 || scene.grid[6][0] !== 0)
+      throw new Error('动画未结束时不应提前消费下一格')
+  }
+  // 第2格：自己那段动画播完后才落下并合成，且同样产生新动画；
+  // 合成格消费前门闩应早已自然归零（0.09s < 0.56s 动画），证明合成格不被门闩额外拖慢。
+  n = 0
+  let gapBeforeConsume = -1
+  while (scene.pendingDrops.length === 2) {
+    if (++n > 40) throw new Error('第2格动画迟迟未结束')
+    gapBeforeConsume = scene.pendingDropGapT
+    scene.update(0.05)
+  }
+  if (gapBeforeConsume !== 0)
+    throw new Error('合成格消费前门闩应已归零，实际 ' + gapBeforeConsume)
+  if (scene.pendingDrops.length !== 1 || scene.grid[4][4] !== 2 || scene.grid[6][0] !== 0)
+    throw new Error('第2格应在自己动画结束后才落下并合成')
+  if (!scene.anim) throw new Error('第2格落子也应产生新动画')
+  // 第3格：最后落下，队列清空，三格各计一次投放/快照
+  n = 0
+  while (scene.pendingDrops.length === 1) {
+    if (++n > 40) throw new Error('第3格动画迟迟未结束')
+    scene.update(0.05)
+  }
+  if (scene.pendingDrops.length !== 0 || scene.grid[6][0] !== 2)
+    throw new Error('第3格应最后落下并合成，实际 ' + JSON.stringify(scene.pendingDrops))
+  if (scene.placedCount !== placed1 + 4 || scene.snapshots.length !== snaps1 + 4)
+    throw new Error('三格缓冲应各计一次投放/快照，实际 placed=' + scene.placedCount + ' snaps=' + scene.snapshots.length)
+
+  // ② 队列满（第4次点击）：丢最早的、保留最近 3 次意图，且仍按 FIFO 顺序消费
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
+  tapCell(2, 2)
+  const placed2 = scene.placedCount
+  tapCell(0, 0); tapCell(0, 4); tapCell(4, 4); tapCell(6, 6) // 第4次：最早 (0,0) 应被挤掉
+  if (scene.pendingDrops.length !== 3 ||
+      scene.pendingDrops[0].row !== 0 || scene.pendingDrops[0].col !== 4 ||
+      scene.pendingDrops[1].row !== 4 || scene.pendingDrops[1].col !== 4 ||
+      scene.pendingDrops[2].row !== 6 || scene.pendingDrops[2].col !== 6)
+    throw new Error('满队应丢最早的、保留最近3次，实际 ' + JSON.stringify(scene.pendingDrops))
+  advance(2)
+  if (scene.grid[0][0] !== 0) throw new Error('被挤掉的最早点击不应落子')
+  if (scene.grid[0][4] !== 1 || scene.grid[4][4] !== 1 || scene.grid[6][6] !== 1)
+    throw new Error('保留的 3 次点击都应落子')
+  if (scene.placedCount !== placed2 + 3) throw new Error('满队场景应只计 3 次投放')
+
+  // ③ 队列里有已被连锁占住的格：安静丢弃不重复扣；同批其它格仍照常执行
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
+  const placed3 = scene.placedCount
+  tapCell(2, 2) // 落点将被合成结果占住
+  tapCell(4, 4); tapCell(2, 2) // 第2次点落点 → 消费时应被拒
+  advance(2)
+  if (scene.grid[2][2] !== 2) throw new Error('落点应保持合成结果 L2，实际 ' + scene.grid[2][2])
+  if (scene.grid[4][4] !== 1) throw new Error('同批合法格仍应落子')
+  if (scene.placedCount !== placed3 + 2) throw new Error('被占的缓冲格不应重复计投放')
+  if (scene.pendingDrops.length !== 0) throw new Error('非法格被丢弃后队列也应清空')
+
+  // ④ 每格取「执行那一刻」的 selLevel：L2 用尽切回 L1 后，同批缓冲不能沿用点击时的 L2
+  clean()
+  scene.grid[2][1] = 2; scene.grid[2][3] = 2
+  scene.dropCounts[2] = 1; scene.selLevel = 2
+  tapCell(2, 2) // 用掉最后 1 个 L2
+  if (scene.selLevel !== 1) throw new Error('L2 用尽应自动切回 L1')
+  tapCell(4, 4); tapCell(0, 0)
+  advance(2)
+  if (scene.grid[4][4] !== 1 || scene.grid[0][0] !== 1)
+    throw new Error('缓冲投放应用执行时 selLevel=L1，实际 ' + scene.grid[4][4] + '/' + scene.grid[0][0])
+
+  // ⑤ 打乱 / 抢货动画同样缓冲（手感一致），锁解除后都能落子
+  clean()
+  scene.shuffleT = 0.5
+  tapCell(4, 4)
+  if (scene.pendingDrops.length !== 1) throw new Error('打乱动画期间也应缓冲')
+  advance(1)
+  if (scene.shuffleT !== 0 || scene.grid[4][4] !== 1) throw new Error('打乱结束后缓冲应执行')
+  clean()
+  scene.stealAnim = { fromX: 400, fromY: 100, toX: 100, toY: 300, targetR: 2, targetC: 2, lv: 4, t: 0 }
+  tapCell(4, 4)
+  if (scene.pendingDrops.length !== 1) throw new Error('抢货动画期间也应缓冲')
+  advance(1.5)
+  if (scene.stealAnim !== null || scene.grid[4][4] !== 1) throw new Error('抢货动画结束后缓冲应执行')
+
+  // ⑥ 弹窗/结算等非游戏态：整队作废，不会在关窗后突然落子
+  clean()
+  scene.pendingDrops = [{ row: 4, col: 4 }, { row: 0, col: 0 }]
+  scene.modal = { m: {}, L: {} }
+  scene.update(0.05)
+  if (scene.pendingDrops.length !== 0) throw new Error('弹窗态整队应作废')
+  scene.modal = null
+  scene.update(0.05)
+  if (scene.grid[4][4] !== 0 || scene.grid[0][0] !== 0) throw new Error('作废的缓冲不应延后落子')
+
+  // ⑦ 功能键/按钮在动画期仍照旧吞掉，不得被缓冲成投放
+  clean()
+  scene.anim = { frames: [{ grid: scene.grid, prepare: true }], idx: 0, t: 0 }
+  const pb = scene.L.pauseBtn
+  scene.up(pb.x + pb.w / 2, pb.y + pb.h / 2)
+  if (scene.modal || scene.pendingDrops.length !== 0)
+    throw new Error('动画期功能键仍应吞掉，不弹窗也不缓冲')
+  scene.anim = null
+  scene.render(ctx)
+
+  // ⑧ 消费队首后进入弹窗/结束态：剩余队列整队作废，关窗后不会突然落子
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
+  tapCell(2, 2)
+  tapCell(4, 4); tapCell(0, 0)
+  const origDrop = scene.doDrop
+  scene.doDrop = function (r, c) {
+    origDrop.call(this, r, c)
+    if (this.pendingDrops.length === 1) this.modal = { m: {}, L: {} } // 第1格消费后模拟关卡达成弹窗
+  }
+  advance(2)
+  scene.doDrop = origDrop
+  if (scene.pendingDrops.length !== 0) throw new Error('消费后进入弹窗，剩余队列应作废')
+  if (scene.grid[4][4] !== 1 || scene.grid[0][0] !== 0)
+    throw new Error('只应落已消费的第1格，作废格不应落子')
+  scene.modal = null
+  scene.update(0.05)
+  if (scene.grid[0][0] !== 0) throw new Error('弹窗关闭后作废格也不应突然落子')
+
+  // ⑨ 90ms 门闩：3 个孤立空格（都不合成）连点，首帧只落第1格并置位 gap；
+  //    gap 未归零时第2/3格绝不落子；归零后落第2格并重新置位，再归零才落第3格。
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
+  tapCell(2, 2) // 先起一段合成动画，制造缓冲窗口
+  tapCell(0, 0); tapCell(4, 4); tapCell(6, 6) // 三格都孤立，消费时不会合成
+  if (scene.pendingDrops.length !== 3) throw new Error('3 次孤立格投放应全部入队')
+  let k = 0
+  while (scene.pendingDrops.length === 3) {
+    if (++k > 40) throw new Error('初始动画迟迟未结束')
+    scene.update(0.05)
+  }
+  if (scene.grid[0][0] !== 1 || scene.grid[4][4] !== 0 || scene.grid[6][6] !== 0)
+    throw new Error('首帧应只落队首孤立格 (0,0)')
+  if (Math.abs(scene.pendingDropGapT - 0.09) > 1e-6)
+    throw new Error('消费后应置上门闩 0.09，实际 ' + scene.pendingDropGapT)
+  // 一帧后 gap=0.04，仍未到点：后两格必须原地不动
+  scene.update(0.05)
+  if (scene.pendingDropGapT <= 0 || scene.grid[4][4] !== 0 || scene.grid[6][6] !== 0 ||
+      scene.pendingDrops.length !== 2)
+    throw new Error('门闩未归零时不应落第2格')
+  // 再一帧 gap 自然归零 → 落第2格，并在消费后立刻重新置位
+  scene.update(0.05)
+  if (scene.grid[4][4] !== 1 || scene.grid[6][6] !== 0 || scene.pendingDrops.length !== 1)
+    throw new Error('门闩归零后应落第2格')
+  if (Math.abs(scene.pendingDropGapT - 0.09) > 1e-6)
+    throw new Error('第2格消费后门闩应重新置位，实际 ' + scene.pendingDropGapT)
+  // 再等两帧，第3格落下，队列清空
+  scene.update(0.05); scene.update(0.05)
+  if (scene.grid[6][6] !== 1 || scene.pendingDrops.length !== 0)
+    throw new Error('第3格应在下一轮门闩归零后落下')
 })
 
 console.log('\n结果: errors=' + errors.length)
