@@ -1,6 +1,6 @@
 'use strict'
-// 首页（用户拍板）：标题 + 金币称号条 + 合成图鉴 + 出摊日历 + 开始摆摊入口。
-// 通关进度（全服云统计）已删除；合成图鉴与出摊日历均读本地存档。
+// 首页（用户拍板）：标题 + 金币称号条 + 出摊日历 + 开始摆摊入口。
+// 通关进度（全服云统计）、合成图鉴均已删除；出摊日历读本地存档。
 // 不再承载旧经营/债务剧情。换肤系统已删除。场景名保持 'menu'，供其它场景返回。
 
 const SM = require('../scene.js')
@@ -42,6 +42,39 @@ const WARM = {
   card: 'rgba(255,243,224,0.92)',
   cardLine: 'rgba(122,63,34,0.35)'
 }
+// 目标进度卡高度（首页标题下方的空白填充）
+const GOAL_CARD_H = 66
+// 进度格配色：L1~L7 与图鉴一致，达成即点亮
+const GOAL_COLORS = ['', '#f3e2c0', '#e9c98b', '#e3a978', '#d98850', '#cf6a3a', '#d33b26', '#ffd24a']
+
+// 目标进度卡用的香肠贴纸：真实 PNG（用户拍板不用 AI 图），幂等加载、失败静默降级为文字兜底。
+// 与 merge.js 各自持有一份缓存，wx.createImage 底层对同一路径共享解码，不会真正翻倍占内存。
+const stickers = {}
+const stickerState = {}
+function ensureSticker(key, path) {
+  if (stickerState[key]) return
+  stickerState[key] = 'loading'
+  try {
+    const im = wx.createImage()
+    im.onload = function () { stickers[key] = im; stickerState[key] = 'ok' }
+    im.onerror = function () { stickerState[key] = 'fail' }
+    im.src = path
+  } catch (e) { stickerState[key] = 'fail' }
+}
+function ensureGoalStickers() {
+  for (let lv = 1; lv <= 7; lv++) ensureSticker('lv' + lv, 'img/L' + lv + '.png')
+}
+// 等比 contain 绘制贴纸；返回是否成功（失败时调用方画文字兜底）
+function drawSticker(ctx, key, x, y, w, h) {
+  const im = stickers[key]
+  if (!im) return false
+  const iw = im.width || im.naturalWidth
+  const ih = im.height || im.naturalHeight
+  if (!iw || !ih) return false
+  const s = Math.min(w / iw, h / ih)
+  const dw = iw * s, dh = ih * s
+  try { ctx.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); return true } catch (e) { return false }
+}
 
 const scene = {
   L: null,      // 布局矩形（每帧更新）
@@ -58,6 +91,7 @@ const scene = {
   render(ctx) {
     const G = SM.G
     const w = G.W || 375, h = G.H || 667
+    ensureGoalStickers() // 进度卡香肠贴纸：幂等加载
     if (!bg.cover(ctx, 'home', w, h)) ui.bg(ctx, w, h) // 缺图暖色兜底，不留黑
 
     // 顶部柔和压暗，保证白字标题可读（对齐首页视觉规范，不出现暗色硬边）
@@ -69,7 +103,7 @@ const scene = {
 
     const pad = Math.round(w * 0.05)
     const L = this.L = { cards: [], btns: {} }
-    // 整块内容下移，避开刘海/状态栏，也让首页视觉重心落在屏幕中段（不再挤在顶部）
+    // 标题位置保持不变（用户拍板），避开刘海/状态栏
     const topGap = Math.round(Math.min(h * 0.18, 150))
     // 游戏全称《重生之我在地摊卖淀粉肠》不能变：分两行居中显示，避免长标题溢出屏幕
     let y = topGap
@@ -77,7 +111,13 @@ const scene = {
     fatTitle(ctx, '重生之我在', w / 2, y, tSize)
     y += Math.round(tSize * 1.0)
     fatTitle(ctx, '地摊卖淀粉肠', w / 2, y, tSize)
-    y += 14
+    // 标题不动；图鉴已删。金币条+日历居中定位锚点固定，
+    // 进度卡已移到日历下方，金币条/日历位置保持不动。
+    const titleBottom = y + 12
+    const btnH = 50
+    const blockH = 38 + 14 + 92 // 金币条 + 间距 + 日历卡
+    const anchorBottom = Math.round(h - 165) // 固定参考锚点
+    y = titleBottom + Math.max(14, Math.round((anchorBottom - titleBottom - blockH) / 2))
 
     // 金币 + 当前称号条（点右侧去称号铺）
     const pillW = w - pad * 2, pillH = 38
@@ -92,51 +132,63 @@ const scene = {
       size: 12, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
     })
     L.titleBtn = titleBtn
-    y += pillH + 12
+    y += pillH + 14
 
-    // ===== 合成图鉴卡 =====
-    y = this.renderCodex(ctx, w, pad, y)
+    // ===== 合成图鉴卡：用户拍板已删除（没啥用），不再绘制 =====
 
     // ===== 出摊日历卡 =====
     y = this.renderCalendar(ctx, w, pad, y)
 
-    // 开始摆摊主按钮（主理人 2026-12-16 拍板：文案从「继续合成」改为「开始摆摊」）
+    // ===== 合成传说肠目标进度卡：移到日历下方、开始摆摊上方 =====
+    y = this.renderGoal(ctx, w, pad, y)
+
+    // 开始摆摊主按钮：紧跟目标进度卡下方
     const bw = w - pad * 2
-    L.merge = fatBtn(ctx, pad, y, bw, 50, '#40c4b5', '#2ea395', '开始摆摊', 18)
+    L.merge = fatBtn(ctx, pad, y + 12, bw, btnH, '#40c4b5', '#2ea395', '开始摆摊', 18)
   },
 
-  // 合成图鉴：L1~L7 七格，点亮等级名 + 等级色；未点亮灰「?」；L7 目标金色描边
-  renderCodex(ctx, w, pad, y) {
-    const cw = w - pad * 2, ch = 92
+  // 目标进度卡：读本地图鉴 mergeCodex 的历史最高等级，L1~L7 香肠贴纸达成亮色、未达成灰显。
+  // 标题用一根传说肠图标代替「距离传说肠」文字；纯展示，不写存档、不碰逻辑。
+  renderGoal(ctx, w, pad, y) {
+    const cw = w - pad * 2, ch = GOAL_CARD_H
     ui.fillRR(ctx, pad, y, cw, ch, 14, WARM.card)
     ui.strokeRR(ctx, pad, y, cw, ch, 14, WARM.cardLine, 1.5)
-    ui.text(ctx, '合成图鉴', pad + 12, y + 17, { size: 13, weight: 'bold', color: WARM.brown, align: 'left', baseline: 'middle' })
     const codex = store.state.mergeCodex || []
-    ui.text(ctx, codex.length + '/7', pad + cw - 12, y + 17, { size: 12, color: WARM.brown, align: 'right', baseline: 'middle' })
+    const best = codex.length ? Math.max.apply(null, codex) : 0
 
-    const names = ['', '淀粉粒', '面糊', '生肠', '烤肠', '脆皮肠', '爆辣肠', '传说肠']
-    const colors = ['', '#f3e2c0', '#e9c98b', '#e3a978', '#d98850', '#cf6a3a', '#d33b26', '#ffd24a']
+    // 标题行：左侧一根传说肠图标 + 文案，右侧历史最高
+    const iconKey = 'lv7'
+    if (!drawSticker(ctx, iconKey, pad + 9, y + 6, 24, 24)) {
+      ui.fillRR(ctx, pad + 12, y + 9, 18, 18, 9, GOAL_COLORS[7]) // 图标未加载的兜底
+    }
+    ui.text(ctx, '合成传说肠', pad + 38, y + 17, { size: 13, weight: 'bold', color: WARM.brown, align: 'left', baseline: 'middle' })
+    ui.text(ctx, '最高 L' + best, pad + cw - 12, y + 17, { size: 12, color: WARM.brown, align: 'right', baseline: 'middle' })
+
+    // 7 根香肠贴纸进度格：达成亮色、未达成灰显；贴纸缺失时降级为色块 + Ln 文字
     const gap = 5, inner = 11
-    const cellW = (cw - inner * 2 - gap * 6) / 7, cellH = 48, cellY = y + 32
+    const cellW = (cw - inner * 2 - gap * 6) / 7, cellH = 30, cellY = y + 31
     for (let lv = 1; lv <= 7; lv++) {
       const x = pad + inner + (lv - 1) * (cellW + gap)
-      const on = codex.indexOf(lv) >= 0
-      if (on) {
-        ui.fillRR(ctx, x, cellY, cellW, cellH, 8, colors[lv])
-        ui.strokeRR(ctx, x, cellY, cellW, cellH, 8, 'rgba(74,43,23,0.35)', 1.2)
-      } else {
-        ui.fillRR(ctx, x, cellY, cellW, cellH, 8, 'rgba(122,63,34,0.10)')
-        ui.strokeRR(ctx, x, cellY, cellW, cellH, 8, lv === 7 ? '#d2882b' : 'rgba(122,63,34,0.25)', lv === 7 ? 2 : 1)
+      const on = lv <= best
+      ui.fillRR(ctx, x, cellY, cellW, cellH, 8, 'rgba(122,63,34,0.10)')
+      ui.strokeRR(ctx, x, cellY, cellW, cellH, 8, lv === 7 ? '#d2882b' : 'rgba(122,63,34,0.22)', lv === 7 ? 2 : 1)
+      if (!on) { // 未达成灰显：低透明度
+        ctx.save && ctx.save()
+        ctx.globalAlpha = 0.28
       }
-      ui.text(ctx, on ? 'L' + lv : '?', x + cellW / 2, cellY + 18, {
-        size: 13, weight: 'bold', color: on ? WARM.brownDeep : 'rgba(122,63,34,0.45)', align: 'center', baseline: 'middle'
-      })
-      ui.text(ctx, on ? names[lv] : (lv === 7 ? '目标' : '未解锁'), x + cellW / 2, cellY + 35, {
-        size: 9, color: on ? 'rgba(74,43,23,0.85)' : 'rgba(122,63,34,0.5)', align: 'center', baseline: 'middle', maxWidth: cellW - 4
-      })
+      const drew = drawSticker(ctx, 'lv' + lv, x + 2, cellY + 2, cellW - 4, cellH - 4)
+      if (!on) {
+        ctx.globalAlpha = 1
+        ctx.restore && ctx.restore()
+      }
+      if (!drew) {
+        ui.text(ctx, 'L' + lv, x + cellW / 2, cellY + cellH / 2, {
+          size: 11, weight: 'bold', color: on ? WARM.brownDeep : 'rgba(122,63,34,0.45)', align: 'center', baseline: 'middle'
+        })
+      }
     }
-    this.L.cards.push({ type: 'codex', rect: { x: pad, y: y, w: cw, h: ch } })
-    return y + ch + 10
+    this.L.cards.push({ type: 'goal', rect: { x: pad, y: y, w: cw, h: ch } })
+    return y + ch
   },
 
   // 出摊日历：近 7 天日期 + 当天最高等级（当天合成过一次就算出摊，无断签惩罚）

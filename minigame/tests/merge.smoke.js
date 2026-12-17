@@ -209,7 +209,7 @@ guard('帮助重看引导 + 跳过', function () {
 guard('满盘弹窗路径', function () {
   scene.resetRun()
   for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) scene.grid[r][c] = (r + c) % 7 + 1
-  scene.onResolveDone()
+  scene.checkEndModals([]) // 满盘判定已从 onResolveDone 抽到 checkEndModals
   scene.render(ctx)
 })
 guard('纪录页弹窗', function () { scene.showRunResult(); scene.render(ctx) })
@@ -343,6 +343,16 @@ guard('本轮㉖-3：看广告白送6个肠（L2/L3分开、不占限购、每�
   const B = scene.L.buyBox
   if (B.w > 310 || B.h > 295) throw new Error('购买面板应收紧，当前 ' + B.w + '×' + B.h)
   if (!scene.L.buyAdBtn) throw new Error('购买面板缺「看广告送肠」按钮')
+  // 主理人拍板：两按钮照「金币不够啦」弹窗做——左右并排、同宽同高同 y，左购买右看广告
+  const bc = scene.L.buyConfirm, ba = scene.L.buyAdBtn
+  if (Math.abs(bc.y - ba.y) > 0.01 || Math.abs(bc.h - ba.h) > 0.01 || Math.abs(bc.w - ba.w) > 0.01)
+    throw new Error('购买面板两按钮应左右并排、同宽同高同 y')
+  if (!(bc.x + bc.w <= ba.x)) throw new Error('购买(左)应在看广告(右)左侧，不重叠')
+  const srcModal = require('fs').readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (srcModal.indexOf('function modalBtn(') < 0 ||
+      srcModal.indexOf("modalBtn(ctx, L.buyConfirm.x") < 0 ||
+      srcModal.indexOf("modalBtn(ctx, L.buyAdBtn.x") < 0)
+    throw new Error('购买面板两按钮应用弹窗同款 modalBtn 绘制')
   // 面板内点入口 → 确认窗（弹窗须优先于面板才能点到）
   scene.openBuyModal(2)
   scene.up(scene.L.buyAdBtn.x + scene.L.buyAdBtn.w / 2, scene.L.buyAdBtn.y + scene.L.buyAdBtn.h / 2)
@@ -468,7 +478,7 @@ guard('拍板：满盘无解兜底走纪录页', function () {
   scene.adUsed.shuffle = 2
   for (let r = 0; r < L.SIDE; r++) for (let c = 0; c < L.SIDE; c++) scene.grid[r][c] = ((r * L.SIDE + c) % 7) + 1
   scene.runOver = false
-  scene.onResolveDone()
+  scene.checkEndModals([]) // 满盘判定已从 onResolveDone 抽到 checkEndModals
   if (!scene.modal || scene.modal.m.title !== '本局纪录') throw new Error('应直接弹纪录页兜底')
   scene.render(ctx)
 })
@@ -1217,8 +1227,8 @@ guard('本轮⑭：引导文案精简 + 框选换红色 + 选中换淡黑遮罩'
     throw new Error('选中投放格未改用淡黑遮罩')
   if (src.indexOf("selected ? SEL_DARK : WARM.cardLine") >= 0)
     throw new Error('选中投放格仍是硬黑框')
-  if (src.indexOf("inComp ? MERGE_HL : '#b98a5e'") < 0 || src.indexOf("MERGE_HL = '#f5c518'") < 0)
-    throw new Error('合成归位高亮未换暖金黄')
+  if (src.indexOf("MERGE_HL = '#f5c518'") < 0 || (src.match(/MERGE_HL, 3\)/g) || []).length < 2)
+    throw new Error('合成归位高亮未换暖金黄（特效层落点/参与格应用 MERGE_HL 描边）')
   if (src.indexOf('SEL_DARK') >= 0) throw new Error('旧近黑合成框色未清除')
 })
 
@@ -1535,7 +1545,7 @@ guard('本轮㉓-5：称号铺场景（注册 / 渲染 / 购买 / 装备 / 返�
   SM.switch('merge'); scene.render(ctx)
 })
 
-guard('本轮㉓-6：首页图鉴+日历卡布局（本地存档 / 称号入口 / 主按钮在屏内）', function () {
+guard('本轮㉓-6：首页日历+目标进度卡布局（图鉴已删 / 称号入口 / 主按钮紧跟进度卡下方）', function () {
   const menu = require('../js/scenes/menu.js')
   menu.enter({})
   const ctx2 = Object.create(ctx)
@@ -1544,17 +1554,34 @@ guard('本轮㉓-6：首页图鉴+日历卡布局（本地存档 / 称号入口 
   if (!menu.L.titleBtn) throw new Error('首页缺称号铺入口')
   if (!menu.L.merge) throw new Error('首页缺开始摆摊按钮')
   if (menu.L.shop) throw new Error('旧皮肤铺入口不应残留')
-  if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页应有图鉴+日历两张卡')
-  if (menu.L.cards[0].type !== 'codex' || menu.L.cards[1].type !== 'calendar')
-    throw new Error('首页卡片顺序应为图鉴→日历')
-  // 主按钮在屏幕内
+  if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页应有日历+目标进度卡两张卡')
+  if (menu.L.cards[0].type !== 'calendar' || menu.L.cards[1].type !== 'goal')
+    throw new Error('首页卡片顺序应为日历→目标进度卡')
+  // 进度卡在日历下方、两者不重叠
+  if (menu.L.cards[0].rect.y + menu.L.cards[0].rect.h > menu.L.cards[1].rect.y)
+    throw new Error('日历卡与目标进度卡重叠')
+  // 主按钮紧跟进度卡下方（间距合理），且完全在屏幕内
+  const goalRect = menu.L.cards[1].rect
+  const gap = menu.L.merge.y - (goalRect.y + goalRect.h)
+  if (gap < 8 || gap > 24) throw new Error('开始摆摊按钮未紧跟目标进度卡下方: gap=' + gap)
   if (menu.L.merge.y + menu.L.merge.h > 667) throw new Error('开始摆摊按钮溢出屏幕')
-  // 源码：称号入口跳 titleShop，且无换行绘制（wrapLines）在图鉴/日历里
+  // 源码：称号入口跳 titleShop；图鉴彻底删除，目标进度卡+日历保留
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
   if (src.indexOf("G.go('titleShop')") < 0) throw new Error('称号入口未跳 titleShop')
-  if (src.indexOf('renderCodex') < 0) throw new Error('合成图鉴卡应已恢复')
+  if (src.indexOf('renderCodex') >= 0) throw new Error('合成图鉴卡应彻底删除')
+  if (src.indexOf('renderGoal(') < 0) throw new Error('首页缺目标进度卡绘制')
   if (src.indexOf('renderCalendar') < 0) throw new Error('首页缺出摊日历绘制')
+  // 进度卡图标化 + 移到日历下方：标题用香肠贴纸代替文字、7 格香肠图未达成灰显
+  if (src.indexOf('drawSticker(ctx, iconKey') < 0 || src.indexOf("'合成传说肠'") < 0)
+    throw new Error('目标卡标题应改为香肠图标 + 文案')
+  if (src.indexOf("drawSticker(ctx, 'lv' + lv") < 0 || src.indexOf('ctx.globalAlpha = 0.28') < 0)
+    throw new Error('进度格应画香肠贴纸且未达成灰显')
+  // 顺序铁律：日历在上、进度卡在下、按钮在进度卡下方（用户拍板）
+  const calRectReal = menu.L.cards[0].rect
+  const goalRectReal = menu.L.cards[1].rect
+  if (goalRectReal.y < calRectReal.y + calRectReal.h)
+    throw new Error('目标卡应在日历下方: goal.y=' + goalRectReal.y + ' cal.bottom=' + (calRectReal.y + calRectReal.h))
   if (src.indexOf('renderProgress') >= 0) throw new Error('通关进度卡（全服云统计）应已回退删除')
   if (src.indexOf('cloud') >= 0) throw new Error('首页不应残留云端引用')
   // 称号入口点击
@@ -1571,10 +1598,9 @@ guard('本轮㉔：首页整体下移 + 游玩界面展示当前称号', functio
   menu.enter({})
   menu.render(ctx)
   const H = SM.G.H || 667
-  // 图鉴+日历两卡布局：主按钮须避开刘海、且在日历卡下方
-  if (menu.L.merge.y < H * 0.6) throw new Error('首页主按钮仍太靠上: y=' + menu.L.merge.y)
-  if (menu.L.merge.y <= menu.L.cards[0].rect.y + menu.L.cards[0].rect.h)
-    throw new Error('首页主按钮应在日历卡下方')
+  // 日历+进度卡两卡布局：主按钮须避开刘海、且在进度卡下方
+  if (menu.L.merge.y <= menu.L.cards[1].rect.y + menu.L.cards[1].rect.h)
+    throw new Error('首页主按钮应在进度卡下方')
   if (menu.L.merge.y + menu.L.merge.h > H) throw new Error('首页主按钮溢出屏幕')
 
   const fs = require('fs')
@@ -1607,7 +1633,9 @@ guard('本轮㉕：日历按日期显示最高等级，合成即出摊', functio
   const menu = require('../js/scenes/menu.js')
   menu.enter({})
   menu.render(ctx)
-  if (!menu.L.cards || menu.L.cards.length !== 2) throw new Error('首页卡片布局异常（应图鉴+日历两张卡）')
+  if (!menu.L.cards || menu.L.cards.length !== 2 ||
+      menu.L.cards[0].type !== 'calendar' || menu.L.cards[1].type !== 'goal')
+    throw new Error('首页卡片布局异常（应为日历+目标进度卡两张卡）')
 })
 
 // ===== 金币广告：顶部＋看广告领金币（每局 2 次） =====
@@ -1757,7 +1785,7 @@ guard('合成动画节奏：准备帧0.18s / 每步0.38s（果冻回弹留足时
   if (src.indexOf('const ANIM_STEP_SEC = 0.38') < 0) throw new Error('逐级动画时长未放慢到 0.38s')
   if (src.indexOf('fr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC') < 0)
     throw new Error('update 未使用新动画节奏')
-  if (src.indexOf('curFr && curFr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC') < 0)
+  if (src.indexOf('const per = curFr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC') < 0)
     throw new Error('renderBoard 弹跳节奏未同步')
 })
 
@@ -1866,12 +1894,13 @@ guard('打乱漩涡：收拢到中心再散回 + 全局提示框已移除（源�
   const gameSrc = require('fs').readFileSync(require.resolve('../game.js'), 'utf8')
   // 漩涡时长（0.7s 让收拢/散开两段都看得清）
   if (src.indexOf('const SHUFFLE_DUR = 0.7') < 0) throw new Error('缺漩涡时长常量')
-  if (src.indexOf('delay: SHUFFLE_DUR') < 0) throw new Error('合成动画应延迟到漩涡结束')
+  if (src.indexOf('this.addEffect(frames, steps, SHUFFLE_DUR, () => this.checkEndModals(steps))') < 0)
+    throw new Error('合成动画应延迟到漩涡结束，且弹窗等动画播完再判定')
   if (src.indexOf('this.shuffleT = SHUFFLE_DUR') < 0) throw new Error('打乱应启动漩涡计时')
   // 两段运动：前半收拢到棋盘中心、后半散回新格；自转 2 圈归零
-  const startIdx = src.indexOf('打乱漩涡特效：棋盘底板')
-  const block = src.slice(startIdx, src.indexOf('// 交换选择态', startIdx))
-  if (block.indexOf('gathering') < 0 || block.indexOf('收拢到棋盘中心') < 0 || block.indexOf('切到【打乱后新布局】') < 0)
+  const startIdx = src.indexOf('// ---- 1) 静态底图')
+  const block = src.slice(startIdx, src.indexOf('// ---- 2) 合成特效叠加层', startIdx))
+  if (block.indexOf('gathering') < 0 || block.indexOf('收拢到中心') < 0 || block.indexOf('散回新格') < 0)
     throw new Error('漩涡应有「前半收拢到中心 / 后半散开到新格」两段')
   if (block.indexOf('ctx.rotate(ang)') < 0 || block.indexOf('ctx.translate(gx, gy)') < 0)
     throw new Error('元素应有位移+自转变换')
@@ -1887,7 +1916,7 @@ guard('打乱漩涡：收拢到中心再散回 + 全局提示框已移除（源�
     throw new Error('doShuffle 应先保存旧布局 shuffleFrom，再写入新布局')
   // 只旋转元素：棋盘底板绘制在变换之前（框架保持静止），且格子底/描边不在旋转块内
   const boardIdx = src.indexOf('ui.fillRR(ctx, L.board.x')
-  const swirlBlockIdx = src.indexOf('打乱漩涡特效：棋盘底板')
+  const swirlBlockIdx = src.indexOf('// ---- 1) 静态底图')
   if (!(boardIdx >= 0 && boardIdx < swirlBlockIdx)) throw new Error('棋盘底板应先绘制，框架不旋转')
   // 黑色提示框：全局 showText 不再产生 toast，也不再绘制
   if (!/showText\(text\)\s*\{\s*\}/.test(gameSrc)) throw new Error('showText 应已置空，不再弹提示框')
@@ -2146,10 +2175,11 @@ guard('合成动效：磁铁吸附飞行 + 果冻阻尼回弹两段式', functio
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
   // 分段常量与判定
   if (src.indexOf('MERGE_ATTRACT_RATIO') < 0) throw new Error('缺合成吸附/果冻分段常量')
-  if (src.indexOf('const attract = merging') < 0 || src.indexOf('const jelly = merging') < 0)
+  if (src.indexOf('const attract = a < MERGE_ATTRACT_RATIO') < 0 ||
+      src.indexOf('const jelly = a >= MERGE_ATTRACT_RATIO') < 0)
     throw new Error('缺吸附/果冻两段判定')
   // 吸附飞行层：参与格飞向落点（easeIn + 缩小 + 淡出）
-  if (src.indexOf('吸附飞行层') < 0 || src.indexOf('const fs = 1 - 0.55 * e') < 0)
+  if (src.indexOf('飞行层：参与格加速飞向落点') < 0 || src.indexOf('fs = 1 - 0.55 * e') < 0)
     throw new Error('缺参与格吸附飞行渲染')
   if (src.indexOf('ctx.globalAlpha = 1 - 0.9 * e') < 0)
     throw new Error('吸附飞行应带淡出')
@@ -2166,7 +2196,8 @@ guard('合成动效：磁铁吸附飞行 + 果冻阻尼回弹两段式', functio
   if (src.indexOf('const ANIM_STEP_SEC = 0.38') < 0 || src.indexOf('const MERGE_ATTRACT_RATIO = 0.40') < 0)
     throw new Error('果冻回弹段时间未拉长')
   // 落点吸附段回退显示旧级（还没升级）
-  if (src.indexOf('(isDrop && attract && step) ? step.from : lv') < 0)
+  if (src.indexOf('LEVEL_TINT[attract ? step.from : step.to]') < 0 ||
+      src.indexOf("'lv' + (attract ? step.from : step.to)") < 0)
     throw new Error('吸附段落点应显示旧等级，升级后再变新级')
   // 运行时：带 step 的合成帧渲染不抛异常（吸附段 + 果冻段各测一帧）
   scene.resetRun(); scene.modal = null; scene.guideIdx = -1; scene.buildLayout()
@@ -2592,240 +2623,354 @@ guard('首页主按钮下方无多余小字文案', function () {
   if (src.indexOf('合成赚金币') >= 0) throw new Error('首页「合成赚金币…目标 L7」小字应删除')
 })
 
-// ===== P0 手感修复：合成/打乱/抢货动画期间的棋盘投放不再被无声吞掉；逐帧分次落子、每格完整动画 =====
-guard('P0：动画期连点进 FIFO 队列（容量3），锁解除后逐帧分次、每格完整动画消费', function () {
+// ===== 落子即时生效：动画期其它格子照常投放（多动画并存、各播各的、零延迟） =====
+guard('P0：动画期棋盘点击即时落子（多动画并存各播各的），零延迟不吞点击', function () {
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  // 静态锁死：队列机制必须在，旧单槽与旧无条件 return 必须不在。
-  if (src.indexOf('const PENDING_DROP_CAP = 3') < 0)
-    throw new Error('缓冲队列容量应为常量 3')
-  if (src.indexOf('this.pendingDrops.push(cell)') < 0 || src.indexOf('this.pendingDrops.shift()') < 0)
-    throw new Error('动画期棋盘点击应进 FIFO 队列，满队丢最早的')
-  if (src.indexOf('this.pendingDrop = cell') >= 0)
-    throw new Error('旧单槽缓冲仍在')
-  if (src.indexOf('// 4) 连锁动画 / 打乱动画 / 抢货手动画期间锁输入') >= 0)
-    throw new Error('旧的无条件吞点击分支仍在')
-  // 教学实操关的输入锁保守保留，不许被本次改动顺手放开
-  if (src.indexOf('if (this.anim || this.shuffleT > 0 || this.stealAnim) return // 沿用现有动画输入锁') < 0)
-    throw new Error('教学实操关输入锁应保守保留')
-  // 逐帧分次消费：队首 shift、走普通 doDrop；batch 同帧即时结算补丁整体删除。
-  const flushStart = src.indexOf('flushPendingDrop() {')
-  if (flushStart < 0) throw new Error('缺缓冲消费入口 flushPendingDrop')
-  const flushSrc = src.slice(flushStart, src.indexOf('// ---------- 引导第2步'))
-  if (flushSrc.indexOf('const cell = q.shift()') < 0 ||
-      flushSrc.indexOf('this.doDrop(cell.row, cell.col)') < 0)
-    throw new Error('每帧应只 shift 队首一格并走普通 doDrop')
-  if (/for\s*\(/.test(flushSrc))
-    throw new Error('flushPendingDrop 不应有同帧 for 循环批量消费')
-  if (/doDrop\([^)]*,\s*true\s*\)/.test(src) || /doDrop\(row,\s*col,\s*batch\)/.test(src) ||
-      src.indexOf('if (batch)') >= 0 || src.indexOf('batch=true') >= 0)
+  // 旧 FIFO 缓冲 / 90ms 门闩必须彻底移除
+  if (src.indexOf('const PENDING_DROP_CAP = 3') >= 0 ||
+      src.indexOf('this.pendingDrops.push(cell)') >= 0 ||
+      src.indexOf('const PENDING_DROP_GAP = 0.09') >= 0)
+    throw new Error('旧 FIFO 队列/门闩机制应彻底删除')
+  // 新架构标识：并存特效队列 + 落子即时结算 + 动画播完回调
+  if (src.indexOf('this.effects = []') < 0 || src.indexOf('addEffect(frames, steps') < 0)
+    throw new Error('缺并存动画特效队列 effects/addEffect')
+  if (src.indexOf('settleSteps(steps)') < 0)
+    throw new Error('缺落子即时结算入口 settleSteps')
+  if (src.indexOf('if (a.onDone) a.onDone()') < 0)
+    throw new Error('缺动画播完回调 onDone（教学关结算延迟到动画结束）')
+  // 动画期输入锁：棋盘点击应直接 doDrop，不能无条件 return 吞掉
+  const lockSeg = src.slice(src.indexOf('// 4) 合成/打乱/抢货动画期间'), src.indexOf('// 5) 暂停按钮'))
+  if (lockSeg.indexOf('const cell = this.cellAt(lx, ly)') < 0 ||
+      lockSeg.indexOf('this.doDrop(cell.row, cell.col)') < 0)
+    throw new Error('动画期棋盘点击应即时 doDrop，不能吞掉')
+  if (/doDrop\([^)]*,\s*true\s*\)/.test(src) || src.indexOf('if (batch)') >= 0)
     throw new Error('batch 即时结算补丁应彻底删除')
-  if (flushSrc.indexOf('if (this.modal || this.runOver || this.graduate) this.pendingDrops = []') < 0)
-    throw new Error('消费后进入弹窗/结束态应清空剩余队列')
-  // 90ms 水平间隔门闩：常量 / 每帧递减 / flush 拦截 / 消费后置位 / 三处清零。
-  if (src.indexOf('const PENDING_DROP_GAP = 0.09') < 0)
-    throw new Error('缺水平间隔门闩常量 PENDING_DROP_GAP = 0.09')
-  if (src.indexOf('if (this.pendingDropGapT > 0) this.pendingDropGapT = Math.max(0, this.pendingDropGapT - dt)') < 0)
-    throw new Error('update 应在 flush 之前每帧递减门闩')
-  if (flushSrc.indexOf('if (this.pendingDropGapT > 0) return') < 0 ||
-      flushSrc.indexOf('this.pendingDropGapT = PENDING_DROP_GAP') < 0)
-    throw new Error('flush 应受门闩拦截，且消费后重新置位')
-  if ((src.match(/this\.pendingDropGapT = 0/g) || []).length < 3)
-    throw new Error('门闩应在 resetRun/beginIntro/leave 三处清零')
 
   function clean() {
     scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
     scene.adSim = null; scene.intro = null; scene.graduate = false; scene.runOver = false
-    scene.anim = null; scene.shuffleT = 0; scene.stealAnim = null
-    scene.pendingDrops = []; scene.swapMode = false; scene.crossPick = false
+    scene.anim = null; scene.effects = []; scene.shuffleT = 0; scene.stealAnim = null
+    scene.swapMode = false; scene.crossPick = false
   }
 
-  // ① 连点 3 格（每格都预置两粒 L1，消费时会各自产生合成动画）：动画期只入队不落子。
-  //    初始动画结束的那一帧只消费队首一格并产生新 anim；新动画未结束时后两格绝不提前落下；
-  //    之后每格都在自己那段动画播完后才落下一格，直到队列清空。
+  // ① 正式局：点击当帧即时落子+合成结算，动画只是事后回放；连点不吞、多动画并存。
   clean()
-  scene.grid[2][1] = 1; scene.grid[2][3] = 1 // 初始合成落点 (2,2)
-  scene.grid[0][1] = 1; scene.grid[0][2] = 1 // 队首 (0,0) 消费时会合成 L2
-  scene.grid[4][5] = 1; scene.grid[4][6] = 1 // 队中 (4,4)
-  scene.grid[6][1] = 1; scene.grid[6][2] = 1 // 队尾 (6,0)
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1 // (2,2) 合成 L2
+  scene.grid[0][1] = 1; scene.grid[0][2] = 1 // (0,0) 合成
+  scene.grid[4][5] = 1; scene.grid[4][6] = 1 // (4,4) 合成
   scene.selLevel = 1
-  const placed1 = scene.placedCount, snaps1 = scene.snapshots.length
-  tapCell(2, 2) // 触发 L1→L2 合成动画
-  if (!scene.anim) throw new Error('应进入合成动画')
-  tapCell(0, 0); tapCell(4, 4); tapCell(6, 0)
-  if (scene.pendingDrops.length !== 3)
-    throw new Error('动画期 3 次投放应全部入队，实际 ' + scene.pendingDrops.length)
-  if (scene.grid[0][0] !== 0 || scene.grid[4][4] !== 0 || scene.grid[6][0] !== 0 ||
-      scene.placedCount !== placed1 + 1)
-    throw new Error('消费前不应提前落子')
-  // 单帧推进：直到初始动画结束、flush 消费掉队首那一帧
-  let n = 0
-  while (scene.pendingDrops.length === 3) {
-    if (++n > 40) throw new Error('初始动画迟迟未结束，队列未被消费')
-    scene.update(0.05)
-  }
-  if (scene.pendingDrops.length !== 2)
-    throw new Error('一帧只应消费队首一格，实际剩余 ' + scene.pendingDrops.length)
-  if (scene.grid[0][0] !== 2 || scene.grid[4][4] !== 0 || scene.grid[6][0] !== 0)
-    throw new Error('只应落下并合成队首(0,0)，实际 ' + scene.grid[0][0] + '/' + scene.grid[4][4] + '/' + scene.grid[6][0])
-  if (!scene.anim) throw new Error('队首落子应产生新动画（完整投放/合成效果），不能瞬间结算')
-  if (scene.placedCount !== placed1 + 2 || scene.snapshots.length !== snaps1 + 2)
-    throw new Error('第1格应各计一次投放/快照，实际 placed=' + scene.placedCount + ' snaps=' + scene.snapshots.length)
-  // 新动画未播完（0.18s prepare + 0.38s step，这里只推进 0.15s）：后两格必须原地不动
-  for (let i = 0; i < 3; i++) {
-    scene.update(0.05)
-    if (scene.pendingDrops.length !== 2 || scene.grid[4][4] !== 0 || scene.grid[6][0] !== 0)
-      throw new Error('动画未结束时不应提前消费下一格')
-  }
-  // 第2格：自己那段动画播完后才落下并合成，且同样产生新动画；
-  // 合成格消费前门闩应早已自然归零（0.09s < 0.56s 动画），证明合成格不被门闩额外拖慢。
-  n = 0
-  let gapBeforeConsume = -1
-  while (scene.pendingDrops.length === 2) {
-    if (++n > 40) throw new Error('第2格动画迟迟未结束')
-    gapBeforeConsume = scene.pendingDropGapT
-    scene.update(0.05)
-  }
-  if (gapBeforeConsume !== 0)
-    throw new Error('合成格消费前门闩应已归零，实际 ' + gapBeforeConsume)
-  if (scene.pendingDrops.length !== 1 || scene.grid[4][4] !== 2 || scene.grid[6][0] !== 0)
-    throw new Error('第2格应在自己动画结束后才落下并合成')
-  if (!scene.anim) throw new Error('第2格落子也应产生新动画')
-  // 第3格：最后落下，队列清空，三格各计一次投放/快照
-  n = 0
-  while (scene.pendingDrops.length === 1) {
-    if (++n > 40) throw new Error('第3格动画迟迟未结束')
-    scene.update(0.05)
-  }
-  if (scene.pendingDrops.length !== 0 || scene.grid[6][0] !== 2)
-    throw new Error('第3格应最后落下并合成，实际 ' + JSON.stringify(scene.pendingDrops))
-  if (scene.placedCount !== placed1 + 4 || scene.snapshots.length !== snaps1 + 4)
-    throw new Error('三格缓冲应各计一次投放/快照，实际 placed=' + scene.placedCount + ' snaps=' + scene.snapshots.length)
-
-  // ② 队列满（第4次点击）：丢最早的、保留最近 3 次意图，且仍按 FIFO 顺序消费
-  clean()
-  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
+  const p0 = scene.placedCount, s0 = scene.snapshots.length
   tapCell(2, 2)
-  const placed2 = scene.placedCount
-  tapCell(0, 0); tapCell(0, 4); tapCell(4, 4); tapCell(6, 6) // 第4次：最早 (0,0) 应被挤掉
-  if (scene.pendingDrops.length !== 3 ||
-      scene.pendingDrops[0].row !== 0 || scene.pendingDrops[0].col !== 4 ||
-      scene.pendingDrops[1].row !== 4 || scene.pendingDrops[1].col !== 4 ||
-      scene.pendingDrops[2].row !== 6 || scene.pendingDrops[2].col !== 6)
-    throw new Error('满队应丢最早的、保留最近3次，实际 ' + JSON.stringify(scene.pendingDrops))
+  if (scene.grid[2][2] !== 2 || !scene.anim) throw new Error('落子应即时结算合成结果并生成动画')
+  tapCell(0, 0) // 动画期第二格
+  if (scene.grid[0][0] !== 2) throw new Error('动画期第二格应即时落子合成')
+  tapCell(4, 4) // 动画期第三格
+  if (scene.grid[4][4] !== 2) throw new Error('动画期第三格应即时落子合成')
+  if (scene.effects.length !== 3)
+    throw new Error('三次投放应并存三个动画，实际 ' + scene.effects.length)
+  if (scene.placedCount !== p0 + 3 || scene.snapshots.length !== s0 + 3)
+    throw new Error('三次落子应各计一次投放/快照')
+  scene.render(ctx) // 多动画叠加渲染不抛异常
   advance(2)
-  if (scene.grid[0][0] !== 0) throw new Error('被挤掉的最早点击不应落子')
-  if (scene.grid[0][4] !== 1 || scene.grid[4][4] !== 1 || scene.grid[6][6] !== 1)
-    throw new Error('保留的 3 次点击都应落子')
-  if (scene.placedCount !== placed2 + 3) throw new Error('满队场景应只计 3 次投放')
+  if (scene.effects.length !== 0 || scene.anim) throw new Error('动画播完后应清空 effects/anim')
 
-  // ③ 队列里有已被连锁占住的格：安静丢弃不重复扣；同批其它格仍照常执行
-  clean()
-  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
-  const placed3 = scene.placedCount
-  tapCell(2, 2) // 落点将被合成结果占住
-  tapCell(4, 4); tapCell(2, 2) // 第2次点落点 → 消费时应被拒
-  advance(2)
-  if (scene.grid[2][2] !== 2) throw new Error('落点应保持合成结果 L2，实际 ' + scene.grid[2][2])
-  if (scene.grid[4][4] !== 1) throw new Error('同批合法格仍应落子')
-  if (scene.placedCount !== placed3 + 2) throw new Error('被占的缓冲格不应重复计投放')
-  if (scene.pendingDrops.length !== 0) throw new Error('非法格被丢弃后队列也应清空')
-
-  // ④ 每格取「执行那一刻」的 selLevel：L2 用尽切回 L1 后，同批缓冲不能沿用点击时的 L2
-  clean()
-  scene.grid[2][1] = 2; scene.grid[2][3] = 2
-  scene.dropCounts[2] = 1; scene.selLevel = 2
-  tapCell(2, 2) // 用掉最后 1 个 L2
-  if (scene.selLevel !== 1) throw new Error('L2 用尽应自动切回 L1')
-  tapCell(4, 4); tapCell(0, 0)
-  advance(2)
-  if (scene.grid[4][4] !== 1 || scene.grid[0][0] !== 1)
-    throw new Error('缓冲投放应用执行时 selLevel=L1，实际 ' + scene.grid[4][4] + '/' + scene.grid[0][0])
-
-  // ⑤ 打乱 / 抢货动画同样缓冲（手感一致），锁解除后都能落子
+  // ② 打乱 / 抢货动画期同样即时落子
   clean()
   scene.shuffleT = 0.5
   tapCell(4, 4)
-  if (scene.pendingDrops.length !== 1) throw new Error('打乱动画期间也应缓冲')
-  advance(1)
-  if (scene.shuffleT !== 0 || scene.grid[4][4] !== 1) throw new Error('打乱结束后缓冲应执行')
+  if (scene.grid[4][4] !== 1) throw new Error('打乱期投子应即时生效')
   clean()
   scene.stealAnim = { fromX: 400, fromY: 100, toX: 100, toY: 300, targetR: 2, targetC: 2, lv: 4, t: 0 }
   tapCell(4, 4)
-  if (scene.pendingDrops.length !== 1) throw new Error('抢货动画期间也应缓冲')
-  advance(1.5)
-  if (scene.stealAnim !== null || scene.grid[4][4] !== 1) throw new Error('抢货动画结束后缓冲应执行')
+  if (scene.grid[4][4] !== 1) throw new Error('抢货期投子应即时生效')
 
-  // ⑥ 弹窗/结算等非游戏态：整队作废，不会在关窗后突然落子
+  // ③ 已占用格子点击无效（不重复扣次数/投放数）
   clean()
-  scene.pendingDrops = [{ row: 4, col: 4 }, { row: 0, col: 0 }]
-  scene.modal = { m: {}, L: {} }
-  scene.update(0.05)
-  if (scene.pendingDrops.length !== 0) throw new Error('弹窗态整队应作废')
-  scene.modal = null
-  scene.update(0.05)
-  if (scene.grid[4][4] !== 0 || scene.grid[0][0] !== 0) throw new Error('作废的缓冲不应延后落子')
+  scene.grid[4][4] = 3
+  const p1 = scene.placedCount
+  tapCell(4, 4)
+  if (scene.grid[4][4] !== 3 || scene.placedCount !== p1)
+    throw new Error('已占用格子不应重复落子')
 
-  // ⑦ 功能键/按钮在动画期仍照旧吞掉，不得被缓冲成投放
+  // ④ 弹窗态：点击被吞，不落子
   clean()
-  scene.anim = { frames: [{ grid: scene.grid, prepare: true }], idx: 0, t: 0 }
+  scene.modal = { m: {}, L: {}, buttons: [], handlers: [] }
+  tapCell(4, 4)
+  if (scene.grid[4][4] !== 0) throw new Error('弹窗态不应落子')
+  clean()
+
+  // ⑤ 功能键在动画期仍吞掉（不弹窗、不变成投放）
+  scene.anim = { frames: [{ grid: scene.grid, prepare: true }], idx: 0, t: 0, steps: [] }
   const pb = scene.L.pauseBtn
   scene.up(pb.x + pb.w / 2, pb.y + pb.h / 2)
-  if (scene.modal || scene.pendingDrops.length !== 0)
-    throw new Error('动画期功能键仍应吞掉，不弹窗也不缓冲')
-  scene.anim = null
+  if (scene.modal) throw new Error('动画期功能键仍应吞掉，不弹窗')
+
+  // ⑥ 教学实操关：结算延迟到动画播完才推进形状（onDone），动画期不重置局面。
+  scene.level = 1; scene.cfg = scene.LEVEL_CFG[1]; scene.buildLayout()
+  scene.resetRun(); scene.guideIdx = 1; scene.practice = null; scene.startPractice()
+  const cfg0 = scene.PRACTICE_SHAPES[scene.practice.shape]
+  scene.selLevel = 1
+  tapCell(cfg0.target[0], cfg0.target[1])
+  if (scene.practice.shape !== 0 || scene.practice.done[0])
+    throw new Error('动画未播完时不应推进形状')
+  if (scene.effects.length !== 1) throw new Error('教学合成也应生成带播完回调的动画')
+  advance(1.6)
+  if (!scene.practice.done[0] || scene.practice.shape !== 1)
+    throw new Error('动画播完后应推进到下一形状')
+  let n = 0
+  while (scene.guideIdx === 1 && n++ < 5) {
+    const cfg = scene.PRACTICE_SHAPES[scene.practice.shape]
+    scene.selLevel = 1
+    tapCell(cfg.target[0], cfg.target[1])
+    advance(1.6)
+  }
+  if (scene.guideIdx !== 2) throw new Error('三个形状做完应进入第3步')
+  clean()
+})
+
+guard('本轮㉖：四档称号对应四张夜市背景（游玩切换 + 称号铺卡片）', function () {
+  const fs = require('fs')
+  const mSrc = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  const tSrc = fs.readFileSync(require.resolve('../js/scenes/titleShop.js'), 'utf8')
+  // 四档称号 ID 全部有对应背景图（v2 同风格四张）
+  const ids = ['rookie', 'regular', 'veteran', 'legend']
+  const files = ['bg_rookie_v2', 'bg_regular_v2', 'bg_veteran_v2', 'bg_legend_v2']
+  for (let i = 0; i < ids.length; i++) {
+    if (mSrc.indexOf(ids[i] + ": 'img/" + files[i] + ".jpg'") < 0)
+      throw new Error('游玩背景缺称号映射: ' + ids[i])
+    if (tSrc.indexOf(ids[i] + ": 'img/" + files[i] + ".jpg'") < 0)
+      throw new Error('称号铺卡片缺背景映射: ' + ids[i])
+    if (!fs.existsSync(require.resolve('../img/' + files[i] + '.jpg')))
+      throw new Error('背景图文件不存在: ' + files[i])
+  }
+  // 游玩场景按当前称号取图（渲染用 titleBgKey，不做固定 nightBg）
+  if (mSrc.indexOf('function titleBgKey()') < 0 || mSrc.indexOf("getImg(titleBgKey())") < 0)
+    throw new Error('游玩背景未按称号切换')
+  if (mSrc.indexOf('for (const id in TITLE_BG) ensureImg(id, TITLE_BG[id])') < 0)
+    throw new Error('四张背景未全部预加载')
+  // 称号铺：进入时预加载 + 卡片铺圆角背景 + 遮罩保证文字可读
+  if (tSrc.indexOf('for (const id in TITLE_BG) ensureCardImg(id)') < 0)
+    throw new Error('称号铺未预加载卡片背景')
+  if (tSrc.indexOf('coverCard(ctx, cardImgs[t.id]') < 0)
+    throw new Error('称号卡未铺对应背景图')
+  if (tSrc.indexOf('ctx.clip()') < 0) throw new Error('卡片背景未做圆角裁切，会溢出边框')
+  if (tSrc.indexOf("'rgba(255,243,224,0.72)'") < 0)
+    throw new Error('卡片缺浅色遮罩，深棕文字会看不清')
+})
+
+// ===== 时序修复：合成动画播完才弹「难度加大」/通关/满盘；并发特效只弹一次 =====
+guard('时序①：第一关合成 L3 — 落子瞬间/动画中不弹窗，动画播完才弹大师卡', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  // 静态契约：弹窗判定已抽出 onResolveDone
+  if (src.indexOf('  checkEndModals(steps) {') < 0) throw new Error('缺 checkEndModals 弹窗判定入口')
+  const oseg = src.slice(src.indexOf('  onResolveDone() {'), src.indexOf('  // ---------- 投放 ----------'))
+  ;['openLevelClearModal()', 'openGameClearModal()', 'openFullBoardModal()'].forEach(function (k) {
+    if (oseg.indexOf(k) >= 0) throw new Error('onResolveDone 不应直接调 ' + k)
+  })
+  const dseg = src.slice(src.indexOf('  doDrop(row, col) {'), src.indexOf('  // 即时结算：'))
+  if (dseg.indexOf('this.addEffect(frames, steps, 0, () => this.checkEndModals(steps))') < 0 ||
+      dseg.indexOf('else this.checkEndModals(steps)') < 0)
+    throw new Error('doDrop 应把弹窗判定挂到动画 onDone，无合成落子即时判定')
+  const cb = 'this.addEffect(frames, steps, 0, () => this.checkEndModals(steps))'
+  if (src.split(cb).length - 1 < 2) throw new Error('投放与交换都应挂同样的播完回调')
+  if ((src.split('this.endModalPending = null').length - 1) < 3)
+    throw new Error('待弹标记应在 resetRun / beginIntro / leave 三处清零')
+  const cseg = src.slice(src.indexOf('  checkEndModals(steps) {'), src.indexOf('  // ---------- 引导第2步'))
+  if (cseg.indexOf('if (this.effects && this.effects.length) return') < 0 ||
+      cseg.indexOf('this.endModalPending = null') < 0)
+    throw new Error('缺并存特效防重复弹窗机制')
+
+  // 运行时：落子瞬间金币/合成数即时到账，但弹窗要等动画
+  scene.startLevel(1)
+  scene.guideIdx = -1
+  scene.modal = null
+  scene.runOver = false
+  scene.grid = ML.createGrid(4)
+  scene.grid[0][0] = 2; scene.grid[0][1] = 2
+  scene.selLevel = 2
+  scene.dropCounts[2] = 1
+  const coins0 = store.state.mergeCoins, mc0 = scene.mergeCount
+  tapCell(0, 2)
+  if (scene.grid[0][2] !== 3) throw new Error('落子应即时结算合成结果 L3')
+  if (scene.mergeCount !== mc0 + 1 || store.state.mergeCoins <= coins0)
+    throw new Error('金币/合成数应仍在落子瞬间结算（零延迟手感不能丢）')
+  if (scene.modal) throw new Error('落子瞬间不应弹关卡窗')
+  if (scene.effects.length !== 1 || !scene.effects[0].onDone)
+    throw new Error('应生成带播完回调的合成特效')
+  advance(0.35) // 准备 0.18s + 合成 0.38s = 0.56s，动画未播完
+  if (scene.effects.length !== 1 || scene.modal) throw new Error('动画播放中不应弹窗')
+  advance(0.3) // 累计 0.65s，动画播完
+  if (scene.effects.length) throw new Error('动画应已播完')
+  if (!scene.modal || scene.modal.m.title !== '烤肠大师！') throw new Error('动画播完才应弹大师卡')
+  if (scene.modal.buttons.indexOf('难度加大！') < 0) throw new Error('大师卡按钮不应改动')
+})
+
+guard('时序②：多特效并存只弹一次，等最后一个达标动画播完', function () {
+  scene.startLevel(1)
+  scene.guideIdx = -1
+  scene.modal = null
+  scene.runOver = false
+  scene.grid = ML.createGrid(4)
+  scene.grid[0][0] = 2; scene.grid[0][1] = 2 // 第一处 L3
+  scene.grid[2][0] = 2; scene.grid[2][1] = 2 // 第二处 L3（错开投放时间）
+  scene.selLevel = 2
+  scene.dropCounts[2] = 4
+  let clearCalls = 0
+  const realClear = scene.openLevelClearModal
+  scene.openLevelClearModal = function () { clearCalls++; return realClear.call(scene) }
+  try {
+    tapCell(0, 2)
+    advance(0.2)
+    tapCell(2, 2) // 上一动画还在播时再投一次，两个特效并存
+    if (scene.effects.length !== 2) throw new Error('两次达标合成应并存两个特效')
+    if (scene.modal) throw new Error('落子瞬间不应弹窗')
+    advance(0.45) // 第一个特效(0.65s)已播完，第二个(0.45s)仍在播
+    if (scene.effects.length !== 1 || scene.modal || clearCalls !== 0)
+      throw new Error('还有特效在播时不应弹窗')
+    if (scene.endModalPending !== 'level') throw new Error('第一个特效播完应先记 pending')
+    advance(0.25) // 最后一个特效播完
+    if (clearCalls !== 1 || !scene.modal || scene.modal.m.title !== '烤肠大师！')
+      throw new Error('并存特效应只弹一次大师卡，实际 ' + clearCalls)
+  } finally {
+    scene.openLevelClearModal = realClear
+  }
+})
+
+guard('时序③：无合成落子导致满盘 — 无动画可等，立即弹满盘窗', function () {
+  scene.startLevel(2)
+  scene.guideIdx = -1
+  scene.modal = null
+  scene.runOver = false
+  scene.effects = []
+  scene.grid = ML.createGrid(7)
+  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) {
+    if (r === 6 && c === 6) continue
+    scene.grid[r][c] = ((r + c) % 2) + 1 // 棋盘格：四方向无三连，最后一粒不会触发合成
+  }
+  scene.selLevel = 1
+  scene.dropCounts[1] = Infinity
+  tapCell(6, 6)
+  if (scene.grid[6][6] !== 1) throw new Error('最后一格应落子成功')
+  if (scene.effects.length) throw new Error('无合成落子不应生成特效')
+  if (!scene.modal || ['棋盘满了', '这局到头啦'].indexOf(scene.modal.m.title) < 0)
+    throw new Error('无合成落子导致满盘应立即弹窗')
+  scene.modal = null
+  scene.runOver = false
+  scene.effects = []
+  scene.endModalPending = null
+})
+
+// ===== 本次修复：连锁合成动画中间态（一次投放两级连锁，每级回放正确、无跳变/卡顿） =====
+guard('连锁动画修复：两级连锁每级中间态正确（后续级参与格预显示旧级 / 逐帧推进无空窗）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  // 静态契约：核心修复逻辑与掉帧修正都在位
+  if (src.indexOf('pendingMergeCells(fx)') < 0)
+    throw new Error('缺连锁中间态预显示入口 pendingMergeCells')
+  if (src.indexOf('const curIdx = curStep ? steps.indexOf(curStep) : -1') < 0)
+    throw new Error('预显示应按当前帧 step 定位级索引')
+  if (src.indexOf('out.push({ row: np.row, col: np.col, lv: nx.from })') < 0)
+    throw new Error('预显示等级应取该级合成前 step.from')
+  if (src.indexOf('while (a.idx < a.frames.length)') < 0)
+    throw new Error('帧推进应改为 while，修正掉帧停一拍')
+  if (src.indexOf('fr.prepare ? ANIM_PREPARE_SEC : ANIM_STEP_SEC') < 0)
+    throw new Error('动画节奏常量不应被改动')
+
+  function clean() {
+    scene.resetRun(); scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
+    scene.adSim = null; scene.intro = null; scene.graduate = false; scene.runOver = false
+    scene.anim = null; scene.effects = []; scene.shuffleT = 0; scene.stealAnim = null
+  }
+  // 造两级连锁：落点(2,2)放 L1 → 左右两粒 L1 合成 L2 → 上下两粒 L2 合成 L3
+  function chain() {
+    scene.grid[2][1] = 1; scene.grid[2][3] = 1
+    scene.grid[1][2] = 2; scene.grid[3][2] = 2
+    scene.selLevel = 1
+    tapCell(2, 2)
+  }
+
+  // ① 即时结算不变：落子当帧 grid 已到最终态，金币/合成数即时到账，弹窗不提前
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1
+  scene.grid[1][2] = 2; scene.grid[3][2] = 2
+  scene.selLevel = 1
+  const coinsB = store.state.mergeCoins, mcB = scene.mergeCount
+  tapCell(2, 2)
+  if (scene.grid[2][2] !== 3) throw new Error('落子应即时结算到最终态 L3')
+  if (scene.mergeCount !== mcB + 2 || store.state.mergeCoins <= coinsB)
+    throw new Error('连锁两级应落子瞬间结算 2 次合成与金币（零延迟手感不能丢）')
+  if (scene.modal) throw new Error('落子瞬间不应弹窗，弹窗须等 onDone')
   scene.render(ctx)
 
-  // ⑧ 消费队首后进入弹窗/结束态：剩余队列整队作废，关窗后不会突然落子
-  clean()
-  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
-  tapCell(2, 2)
-  tapCell(4, 4); tapCell(0, 0)
-  const origDrop = scene.doDrop
-  scene.doDrop = function (r, c) {
-    origDrop.call(this, r, c)
-    if (this.pendingDrops.length === 1) this.modal = { m: {}, L: {} } // 第1格消费后模拟关卡达成弹窗
+  // ② frames 结构 = prepare + 每级一帧，每帧 step 与对应级一一对应，快照与 step 自洽
+  if (scene.effects.length !== 1) throw new Error('一次投放应生成一个连锁特效')
+  const fx = scene.effects[0]
+  if (!fx.steps || fx.steps.length !== 2) throw new Error('应收集两级 step，实际 ' + (fx.steps && fx.steps.length))
+  if (!fx.frames || fx.frames.length !== 3) throw new Error('frames 应为 prepare+2 级=3 帧，实际 ' + (fx.frames && fx.frames.length))
+  if (!fx.frames[0].prepare) throw new Error('首帧应为 prepare')
+  if (fx.frames[0].step !== fx.steps[0] || fx.frames[1].step !== fx.steps[0] || fx.frames[2].step !== fx.steps[1])
+    throw new Error('每帧 step 应与对应级一一对应（prepare 挂首级）')
+  for (let i = 0; i < 2; i++) {
+    const fr = fx.frames[i + 1], st = fx.steps[i]
+    if (fr.grid[st.row][st.col] !== st.to) throw new Error('帧' + (i + 1) + ' 落点快照应=step.to')
+    for (let k = 0; k < st.cells.length; k++) {
+      const cp = st.cells[k]
+      if (cp.row === st.row && cp.col === st.col) continue
+      if (fr.grid[cp.row][cp.col] !== 0) throw new Error('帧' + (i + 1) + ' 参与格快照应已清空')
+    }
   }
-  advance(2)
-  scene.doDrop = origDrop
-  if (scene.pendingDrops.length !== 0) throw new Error('消费后进入弹窗，剩余队列应作废')
-  if (scene.grid[4][4] !== 1 || scene.grid[0][0] !== 0)
-    throw new Error('只应落已消费的第1格，作废格不应落子')
-  scene.modal = null
-  scene.update(0.05)
-  if (scene.grid[0][0] !== 0) throw new Error('弹窗关闭后作废格也不应突然落子')
 
-  // ⑨ 90ms 门闩：3 个孤立空格（都不合成）连点，首帧只落第1格并置位 gap；
-  //    gap 未归零时第2/3格绝不落子；归零后落第2格并重新置位，再归零才落第3格。
-  clean()
-  scene.grid[2][1] = 1; scene.grid[2][3] = 1; scene.selLevel = 1
-  tapCell(2, 2) // 先起一段合成动画，制造缓冲窗口
-  tapCell(0, 0); tapCell(4, 4); tapCell(6, 6) // 三格都孤立，消费时不会合成
-  if (scene.pendingDrops.length !== 3) throw new Error('3 次孤立格投放应全部入队')
-  let k = 0
-  while (scene.pendingDrops.length === 3) {
-    if (++k > 40) throw new Error('初始动画迟迟未结束')
+  // ③ 核心：第一级动画期间（prepare/step0），第二级参与格 (1,2)(3,2) 必须预显示为
+  //    step1.from=L2，而不是底图最终态的空格 → 消除第二级 attract 时突然飞出贴纸的跳变。
+  function pendingSet() {
+    return scene.pendingMergeCells(fx).map(function (p) { return p.row + ',' + p.col + '=' + p.lv })
+  }
+  fx.idx = 0
+  if (pendingSet().indexOf('1,2=2') < 0 || pendingSet().indexOf('3,2=2') < 0)
+    throw new Error('准备帧应预显示第二级两粒 L2，实际 ' + JSON.stringify(pendingSet()))
+  fx.idx = 1
+  if (pendingSet().indexOf('1,2=2') < 0 || pendingSet().indexOf('3,2=2') < 0)
+    throw new Error('第一级动画期间应预显示第二级两粒 L2，实际 ' + JSON.stringify(pendingSet()))
+  // ④ 最后一级自己播放，不再有后续预显示（相邻级衔接无空窗）
+  fx.idx = 2
+  if (scene.pendingMergeCells(fx).length !== 0) throw new Error('最后一级不应再有后续预显示')
+  fx.idx = 0
+
+  // ⑤ 逐帧推进 + 渲染：整个连锁每一步都不抛异常，三级帧(prepare+两级)都被播放到
+  const seen = {}
+  let guardN = 0
+  while (scene.effects.length && guardN++ < 60) {
+    const cur = scene.effects[0]
+    seen[cur.idx] = true
+    scene.render(ctx) // 含预显示叠加层，逐帧渲染不抛异常
     scene.update(0.05)
   }
-  if (scene.grid[0][0] !== 1 || scene.grid[4][4] !== 0 || scene.grid[6][6] !== 0)
-    throw new Error('首帧应只落队首孤立格 (0,0)')
-  if (Math.abs(scene.pendingDropGapT - 0.09) > 1e-6)
-    throw new Error('消费后应置上门闩 0.09，实际 ' + scene.pendingDropGapT)
-  // 一帧后 gap=0.04，仍未到点：后两格必须原地不动
-  scene.update(0.05)
-  if (scene.pendingDropGapT <= 0 || scene.grid[4][4] !== 0 || scene.grid[6][6] !== 0 ||
-      scene.pendingDrops.length !== 2)
-    throw new Error('门闩未归零时不应落第2格')
-  // 再一帧 gap 自然归零 → 落第2格，并在消费后立刻重新置位
-  scene.update(0.05)
-  if (scene.grid[4][4] !== 1 || scene.grid[6][6] !== 0 || scene.pendingDrops.length !== 1)
-    throw new Error('门闩归零后应落第2格')
-  if (Math.abs(scene.pendingDropGapT - 0.09) > 1e-6)
-    throw new Error('第2格消费后门闩应重新置位，实际 ' + scene.pendingDropGapT)
-  // 再等两帧，第3格落下，队列清空
-  scene.update(0.05); scene.update(0.05)
-  if (scene.grid[6][6] !== 1 || scene.pendingDrops.length !== 0)
-    throw new Error('第3格应在下一轮门闩归零后落下')
+  if (scene.effects.length) throw new Error('连锁动画应播完')
+  if (!seen[0] || !seen[1] || !seen[2]) throw new Error('三级帧都应被播放到，实际 ' + JSON.stringify(seen))
+
+  // ⑥ 掉帧修正：一次大 dt 应补齐跨过的多级（0.6s 一次跨过 prepare0.18+step0 0.38），不留停一拍
+  clean(); chain()
+  const fx2 = scene.effects[0]
+  scene.update(0.6)
+  if (!scene.effects.length || fx2.idx !== 2)
+    throw new Error('大 dt 应一次补齐跨过的级到 idx=2，实际 ' + (scene.effects.length ? fx2.idx : 'done'))
+
+  // ⑦ 并存不破坏：连锁动画播放期间再投一次，两特效各播各的且叠加渲染不抛异常
+  clean()
+  scene.grid[2][1] = 1; scene.grid[2][3] = 1
+  scene.grid[1][2] = 2; scene.grid[3][2] = 2
+  scene.grid[0][1] = 1; scene.grid[0][3] = 1 // 第二处单级合成
+  scene.selLevel = 1
+  tapCell(2, 2) // 两级连锁
+  tapCell(0, 2) // 上一动画还在播时再投 → 并存
+  if (scene.effects.length !== 2) throw new Error('连锁期间再投应并存两个特效，实际 ' + scene.effects.length)
+  scene.render(ctx)
+  advance(2.5)
+  if (scene.effects.length) throw new Error('并存特效都应播完')
+
+  clean()
 })
 
 console.log('\n结果: errors=' + errors.length)

@@ -6,6 +6,45 @@ const SM = require('../scene.js')
 const store = require('../store.js')
 const ui = require('../ui.js')
 
+// 四档称号背景图（与合成场景共用同一套图）：卡片铺对应背景，纯装饰。
+const TITLE_BG = {
+  rookie: 'img/bg_rookie_v2.jpg',
+  regular: 'img/bg_regular_v2.jpg',
+  veteran: 'img/bg_veteran_v2.jpg',
+  legend: 'img/bg_legend_v2.jpg'
+}
+const cardImgs = {}
+function ensureCardImg(id) {
+  if (cardImgs[id]) return
+  try {
+    const im = wx.createImage()
+    im.onload = function () { cardImgs[id] = im }
+    im.src = TITLE_BG[id]
+  } catch (e) { /* 缺图静默兜底为纯色卡 */ }
+}
+// 卡片背景等比 cover 铺满圆角矩形（裁剪在圆角内，不溢出边框），返回是否绘制成功
+function coverCard(ctx, im, x, y, w, h, r) {
+  if (!im) return false
+  const iw = im.width || im.naturalWidth, ih = im.height || im.naturalHeight
+  if (!iw || !ih) return false
+  const s = Math.max(w / iw, h / ih)
+  const dw = iw * s, dh = ih * s
+  try {
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(x + r, y)
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(x, y, x + w, y, r)
+    ctx.closePath()
+    ctx.clip()
+    ctx.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+    ctx.restore()
+    return true
+  } catch (e) { try { ctx.restore() } catch (_) {}; return false }
+}
+
 const WARM = {
   cream: '#fff3e0',
   brown: '#7a3f22',
@@ -33,6 +72,7 @@ const scene = {
     this.press = null
     this.toast = ''
     this.modal = null
+    for (const id in TITLE_BG) ensureCardImg(id)
   },
   update() {},
   leave() {},
@@ -72,10 +112,18 @@ const scene = {
       const t = titles[i]
       const isOwned = owned.indexOf(t.id) >= 0
       const isCur = cur === t.id
-      // 当前称号卡也用奶油底，金边区分即可；半透明金色在夜市深色背景上会发黑、字看不清
-      ui.fillRR(ctx, pad, y, w - pad * 2, cardH, 14,
-        isCur ? 'rgba(255,247,226,0.97)' : 'rgba(255,243,224,0.9)')
-      ui.strokeRR(ctx, pad, y, w - pad * 2, cardH, 14,
+      // 卡片铺对应称号的背景图（纯装饰）；叠奶油半透明遮罩保证文字可读，缺图退回纯奶油底
+      const cx = pad, cy = y, cw = w - pad * 2
+      const drewBg = coverCard(ctx, cardImgs[t.id], cx, cy, cw, cardH, 14)
+      if (drewBg) {
+        // 浅奶油遮罩保证深棕文字始终可读；当前卡更不透明以突出，未拥有卡略透出场景
+        ui.fillRR(ctx, cx, cy, cw, cardH, 14,
+          isCur ? 'rgba(255,247,226,0.86)' : (isOwned ? 'rgba(255,243,224,0.80)' : 'rgba(255,243,224,0.72)'))
+      } else {
+        ui.fillRR(ctx, cx, cy, cw, cardH, 14,
+          isCur ? 'rgba(255,247,226,0.97)' : 'rgba(255,243,224,0.9)')
+      }
+      ui.strokeRR(ctx, cx, cy, cw, cardH, 14,
         isCur ? WARM.gold : 'rgba(122,63,34,0.35)', isCur ? 2.5 : 1.5)
 
       // 称号名 + 装备标记
