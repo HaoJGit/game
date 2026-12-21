@@ -21,7 +21,7 @@ function fakeCtx() {
   const grad = { addColorStop: function () {} }
   const c = {
     createLinearGradient: function () { return grad },
-    createRadialGradient: function () { return grad },
+    rect: function () {}, createRadialGradient: function () { return grad },
     measureText: function (s) { return { width: String(s).length * 8 } },
     canvas: { width: 750, height: 1334 }
   }
@@ -130,7 +130,8 @@ guard('广告补次弹窗（次数耗尽路径）', function () {
   scene.render(ctx)
 })
 guard('模拟广告倒计时补次', function () {
-  if (scene.modal) scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
+  // 补次弹窗已改为三按钮（看广告/分享/暂不）：点第一个「看广告 +1」
+  if (scene.modal) scene.handleModalTouch(scene.modal.L.btns[0].x + 5, scene.modal.L.btns[0].y + 5)
   const before = scene.hintLeft
   advance(SIM_SECONDS() + 0.3)
   if (scene.hintLeft !== before + 1) throw new Error('广告补次失败 before=' + before + ' after=' + scene.hintLeft)
@@ -225,7 +226,7 @@ guard('新规则：L2/L3/L4/L5/L6各1个、L7不给、L2/L3可买', function () 
   if (!scene.canBuy(2) || !scene.canBuy(3)) throw new Error('L2/L3 可购买')
   if (scene.canBuy(4) || scene.canBuy(5) || scene.canBuy(6) || scene.canBuy(7))
     throw new Error('L4~L7 不可购买')
-  if (scene.BUY_PRICES[2] !== 3 || scene.BUY_PRICES[3] !== 8 || scene.BUY_MAX_LEVEL !== 3)
+  if (scene.BUY_PRICES[2] !== 6 || scene.BUY_PRICES[3] !== 16 || scene.BUY_MAX_LEVEL !== 3)
     throw new Error('购买价/上限不符')
   // L7 格子点击只提示不投放
   const placed = scene.placedCount
@@ -280,8 +281,8 @@ guard('金币购买面板：滑块 + 点开即最多 + 批量扣款（最多/数
   if (scene.buyPanel) throw new Error('关闭按钮应关掉面板')
   // 单次不再限 10 个；999 只作兜底防手滑
   if (scene.BUY_QTY_MAX !== 999) throw new Error('单次兜底上限应为 999')
-  if (scene.BUY_LIMIT_PER_RUN[1][2] !== 4 || scene.BUY_LIMIT_PER_RUN[2][2] !== 24
-    || scene.BUY_LIMIT_PER_RUN[2][3] !== 16) throw new Error('每局限购数值不符')
+  if (scene.BUY_LIMIT_PER_RUN[1][2] !== 14 || scene.BUY_LIMIT_PER_RUN[2][2] !== 34
+    || scene.BUY_LIMIT_PER_RUN[2][3] !== 26) throw new Error('每局限购数值不符')
   // 面板无广告引导文案（渲染文本里不出现「看广告领」）
   scene.openBuyModal(2)
   const texts = []
@@ -292,21 +293,21 @@ guard('金币购买面板：滑块 + 点开即最多 + 批量扣款（最多/数
   scene.buyPanel = null; scene.modal = null
   scene.render(ctx)
 })
-guard('本轮㉖-2：买肠每局限购（第一关L2≤4 / 第二关L2≤24、L3≤16；单次不限10个）', function () {
+guard('本轮㉖-2：买肠每局限购（第一关L2≤14 / 第二关L2≤34、L3≤26；单次不限10个）', function () {
   scene.resetRun()
   scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
   store.state.mergeCoins = 10000
-  // 第二关 L2：钱够且没买满就能一次买 24 个（原「单次≤10」已撤销）
+  // 第二关 L2：钱够且没买满就能一次买 34 个（原「单次≤10」已撤销）
   scene.openBuyModal(2)
   if (!scene.buyPanel) throw new Error('应能打开 L2 购买面板')
-  if (scene.buyPanel.buyLeft !== 24) throw new Error('第二关 L2 本局额度应为 24')
-  if (scene.buyPanel.maxAffordable !== 24)
-    throw new Error('第二关 L2 单次应可买 24 个，实际 ' + scene.buyPanel.maxAffordable)
-  if (scene.buyPanel.qty !== 24) throw new Error('打开面板应默认最多 24 个')
+  if (scene.buyPanel.buyLeft !== 34) throw new Error('第二关 L2 本局额度应为 34')
+  if (scene.buyPanel.maxAffordable !== 34)
+    throw new Error('第二关 L2 单次应可买 34 个，实际 ' + scene.buyPanel.maxAffordable)
+  if (scene.buyPanel.qty !== 34) throw new Error('打开面板应默认最多 34 个')
   const cf = scene.L.buyConfirm
   scene.up(cf.x + cf.w / 2, cf.y + cf.h / 2)
-  if (scene.boughtCounts[2] !== 24) throw new Error('本局累计购买应为 24')
-  if (scene.dropCounts[2] !== 25) throw new Error('赠送 1 个 + 买 24 个 = 25')
+  if (scene.boughtCounts[2] !== 34) throw new Error('本局累计购买应为 34')
+  if (scene.dropCounts[2] !== 35) throw new Error('赠送 1 个 + 买 34 个 = 35')
   // 买满后再点＋：面板不开，也不扣钱
   const coinsAfter = store.state.mergeCoins
   scene.openBuyModal(2)
@@ -314,74 +315,92 @@ guard('本轮㉖-2：买肠每局限购（第一关L2≤4 / 第二关L2≤24、L
   if (store.state.mergeCoins !== coinsAfter) throw new Error('买满后不应扣钱')
   // 直接调 buyDrop 绕过面板同样被限购拦住
   scene.buyDrop(2, 5)
-  if (scene.boughtCounts[2] !== 24) throw new Error('buyDrop 应受本局限购二次校验')
-  // 第二关 L3 限 16，单次同样不设 10 个上限
+  if (scene.boughtCounts[2] !== 34) throw new Error('buyDrop 应受本局限购二次校验')
+  // 第二关 L3 限 26，单次同样不设 10 个上限
   scene.openBuyModal(3)
-  if (!scene.buyPanel || scene.buyPanel.maxAffordable !== 16) throw new Error('第二关 L3 应一次可买 16 个')
-  if (scene.buyPanel.qty !== 16) throw new Error('第二关 L3 打开即默认 16 个')
+  if (!scene.buyPanel || scene.buyPanel.maxAffordable !== 26) throw new Error('第二关 L3 应一次可买 26 个')
+  if (scene.buyPanel.qty !== 26) throw new Error('第二关 L3 打开即默认 26 个')
   scene.up(scene.L.buyConfirm.x + scene.L.buyConfirm.w / 2, scene.L.buyConfirm.y + scene.L.buyConfirm.h / 2)
-  if (scene.boughtCounts[3] !== 16) throw new Error('第二关 L3 累计购买应为 16')
-  // 换局重置：第一关 L2 只让买 4 个（即使一次请求 10 个也砍到 4）
+  if (scene.boughtCounts[3] !== 26) throw new Error('第二关 L3 累计购买应为 26')
+  // 换局重置：第一关 L2 只让买 14 个（请求 20 个仍砍到 14）
   scene.startLevel(1)
   scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null
   if (scene.boughtCounts[2] != null) throw new Error('新局购买计数应清零')
-  scene.buyDrop(2, 10)
-  if (scene.boughtCounts[2] !== 4 || scene.dropCounts[2] !== 5)
-    throw new Error('第一关 L2 应限购 4 个（赠送 1 + 买 4 = 5）')
+  scene.buyDrop(2, 20)
+  if (scene.boughtCounts[2] !== 14 || scene.dropCounts[2] !== 15)
+    throw new Error('第一关 L2 应限购 14 个（赠送 1 + 买 14 = 15）')
   scene.openBuyModal(2)
   if (scene.buyPanel) throw new Error('第一关 L2 买满后不应再开面板')
   scene.buyPanel = null; scene.modal = null
   store.state.mergeCoins = 100
   scene.render(ctx)
 })
-guard('本轮㉖-3：看广告白送6个肠（L2/L3分开、不占限购、每级每局1次）+ 面板收紧', function () {
+guard('本轮㉖-3：面板三按钮并排（购买/看广告得6/分享得3）+ 直连无弹窗 + 各每级每局1次', function () {
   scene.resetRun()
   scene.guideIdx = -1; scene.modal = null; scene.buyPanel = null; scene.adSim = null; scene.intro = null
   const coinsBefore = store.state.mergeCoins
   if (scene.AD_DROP_GAIN !== 6 || scene.AD_DROP_CAP !== 1) throw new Error('广告送肠常量不符')
-  // 面板缩小 + 广告入口
+  if (scene.SHARE_DROP_GAIN !== 3 || scene.SHARE_DROP_CAP !== 1) throw new Error('分享送肠常量不符')
+  // 面板缩小 + 三按钮并排
   const B = scene.L.buyBox
   if (B.w > 310 || B.h > 295) throw new Error('购买面板应收紧，当前 ' + B.w + '×' + B.h)
-  if (!scene.L.buyAdBtn) throw new Error('购买面板缺「看广告送肠」按钮')
-  // 主理人拍板：两按钮照「金币不够啦」弹窗做——左右并排、同宽同高同 y，左购买右看广告
-  const bc = scene.L.buyConfirm, ba = scene.L.buyAdBtn
-  if (Math.abs(bc.y - ba.y) > 0.01 || Math.abs(bc.h - ba.h) > 0.01 || Math.abs(bc.w - ba.w) > 0.01)
-    throw new Error('购买面板两按钮应左右并排、同宽同高同 y')
-  if (!(bc.x + bc.w <= ba.x)) throw new Error('购买(左)应在看广告(右)左侧，不重叠')
+  const bc = scene.L.buyConfirm, ba = scene.L.buyAdBtn, bsh = scene.L.buyShareBtn
+  if (!ba || !bsh) throw new Error('购买面板缺看广告/分享按钮')
+  // 三按钮同宽同高同 y、从左到右依次排列、互不重叠
+  if (Math.abs(bc.y - ba.y) > 0.01 || Math.abs(bc.y - bsh.y) > 0.01 ||
+      Math.abs(bc.h - bsh.h) > 0.01 || Math.abs(bc.w - bsh.w) > 0.01)
+    throw new Error('三按钮应同宽同高同 y')
+  if (!(bc.x + bc.w <= ba.x && ba.x + ba.w <= bsh.x))
+    throw new Error('按钮应左购买→中看广告→右分享顺序排列，不重叠')
   const srcModal = require('fs').readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  if (srcModal.indexOf('function modalBtn(') < 0 ||
-      srcModal.indexOf("modalBtn(ctx, L.buyConfirm.x") < 0 ||
-      srcModal.indexOf("modalBtn(ctx, L.buyAdBtn.x") < 0)
-    throw new Error('购买面板两按钮应用弹窗同款 modalBtn 绘制')
-  // 面板内点入口 → 确认窗（弹窗须优先于面板才能点到）
-  scene.openBuyModal(2)
-  scene.up(scene.L.buyAdBtn.x + scene.L.buyAdBtn.w / 2, scene.L.buyAdBtn.y + scene.L.buyAdBtn.h / 2)
-  if (!scene.modal || scene.modal.m.title.indexOf('白送 6 个') < 0)
-    throw new Error('应弹出白送肠确认窗（弹窗需优先于购买面板）')
-  scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
-  advance(SIM_SECONDS() + 0.3)
-  if (scene.adSim) throw new Error('广告结束后遮罩应清掉')
-  if (scene.dropCounts[2] !== 7) throw new Error('L2 应=赠送1+广告6=7，实际 ' + scene.dropCounts[2])
-  if ((scene.boughtCounts[2] || 0) !== 0) throw new Error('广告赠送不应计入购买限购额度')
-  if (scene.buyLeft(2) !== 24) throw new Error('广告赠送不应挤占购买额度，仍应可买 24 个')
-  if ((scene.adUsed.coin || 0) !== 0 || (scene.adUsed.hint || 0) !== 0) throw new Error('不应占用技能/金币广告次数')
-  if (store.state.mergeCoins !== coinsBefore) throw new Error('广告送肠不应扣金币')
-  if (scene.selLevel !== 2) throw new Error('领完应自动选中 L2')
-  // 本级再领被拦
-  scene.openAdDropModal(2)
-  if (scene.modal) throw new Error('本级每局只领 1 次，第二次应被拦')
-  // L3 独立可领
-  scene.openAdDropModal(3)
-  if (!scene.modal) throw new Error('L3 应独立可领 1 次')
-  scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
-  advance(SIM_SECONDS() + 0.3)
-  if (scene.dropCounts[3] !== 7 || (scene.boughtCounts[3] || 0) !== 0)
-    throw new Error('L3 应=1+6=7，且赠送不占额度')
-  // 换局重置
-  scene.startLevel(1)
-  if (scene.adDropUsed[2] != null) throw new Error('新局广告赠送计数应清零')
-  scene.buyPanel = null; scene.modal = null; scene.adSim = null
-  scene.render(ctx)
+  if (srcModal.indexOf('L.buyShareBtn') < 0 ||
+      srcModal.indexOf('shareForDrop(p.lv)') < 0)
+    throw new Error('面板应有分享按钮且直连 shareForDrop（无二级弹窗）')
+  // 注入分享 mock
+  const oldShare = wx.shareAppMessage
+  const shareCalls = []
+  wx.shareAppMessage = function (o) { shareCalls.push(o) }
+  try {
+    // 面板内点「看广告」→ 直接播广告（无弹窗）
+    scene.openBuyModal(2)
+    scene.up(ba.x + ba.w / 2, ba.y + ba.h / 2)
+    if (scene.modal) throw new Error('面板看广告应直连，不再弹确认窗')
+    advance(SIM_SECONDS() + 0.3)
+    if (scene.adSim) throw new Error('广告结束后遮罩应清掉')
+    if (scene.dropCounts[2] !== 7) throw new Error('L2 应=赠送1+广告6=7，实际 ' + scene.dropCounts[2])
+    if ((scene.boughtCounts[2] || 0) !== 0) throw new Error('广告赠送不应计入购买限购额度')
+    if (scene.buyLeft(2) !== 34) throw new Error('广告赠送不应挤占购买额度')
+    if ((scene.adUsed.coin || 0) !== 0 || (scene.adUsed.hint || 0) !== 0) throw new Error('不应占用技能/金币广告次数')
+    if (store.state.mergeCoins !== coinsBefore) throw new Error('广告送肠不应扣金币')
+    if (scene.selLevel !== 2) throw new Error('领完应自动选中 L2')
+    // 面板内点「分享」→ 直接 +3 个（无弹窗）
+    scene.openBuyModal(2)
+    scene.up(bsh.x + bsh.w / 2, bsh.y + bsh.h / 2)
+    if (scene.modal) throw new Error('面板分享应直连，不再弹确认窗')
+    if (scene.dropCounts[2] !== 10) throw new Error('分享应 +3 个，L2 应=10，实际 ' + scene.dropCounts[2])
+    if ((scene.boughtCounts[2] || 0) !== 0) throw new Error('分享赠送不应占购买额度')
+    if (shareCalls.length !== 1 || String(shareCalls[0].query).indexOf('from=share_drop') < 0)
+      throw new Error('分享送肠应拉起 wx.shareAppMessage 并带 from=share_drop')
+    // 本级广告+分享都领完，重复点不再发
+    scene.startAdDrop(2); scene.shareForDrop(2)
+    if (scene.dropCounts[2] !== 10) throw new Error('本级重复领不应再加，实际 ' + scene.dropCounts[2])
+    // L3 独立可领（广告+分享各1次）
+    scene.openBuyModal(3)
+    scene.up(ba.x + ba.w / 2, ba.y + ba.h / 2)
+    advance(SIM_SECONDS() + 0.3)
+    if (scene.dropCounts[3] !== 7) throw new Error('L3 应=1+6=7，实际 ' + scene.dropCounts[3])
+    scene.openBuyModal(3)
+    scene.up(bsh.x + bsh.w / 2, bsh.y + bsh.h / 2)
+    if (scene.dropCounts[3] !== 10) throw new Error('L3 分享应 +3 个，实际 ' + scene.dropCounts[3])
+    // 换局重置
+    scene.startLevel(1)
+    if (scene.adDropUsed[2] != null) throw new Error('新局广告赠送计数应清零')
+    if ((scene.shareUsed['drop2'] || 0) !== 0) throw new Error('新局分享送肠计数应清零')
+    scene.buyPanel = null; scene.modal = null; scene.adSim = null
+    scene.render(ctx)
+  } finally {
+    wx.shareAppMessage = oldShare
+  }
 })
 guard('store API：spendMergeCoins 仅余额足时扣款', function () {
   store.state.mergeCoins = 10
@@ -438,9 +457,16 @@ guard('拍板：广告补次上限=2（每个功能一局可看两次）', funct
   if (!scene.modal || scene.modal.m.title !== '次数用完啦')
     throw new Error('已补1次仍应能进广告弹窗')
   scene.modal = null
-  scene.adUsed.hint = 2 // 已看满2次
-  scene.doSkill('hint') // 应提示「补充次数已用完」，不进广告弹窗
-  if (scene.modal) throw new Error('已达上限不应再进广告弹窗')
+  scene.adUsed.hint = 2 // 广告已看满2次
+  scene.hintLeft = 0
+  scene.doSkill('hint') // 广告满2次 → 弹窗里不应再有「看广告」，但分享通道仍在
+  if (scene.modal && scene.modal.m.buttons.indexOf('看广告 +1') >= 0)
+    throw new Error('广告已达上限，不应再出现看广告按钮')
+  // 分享也用尽后，才完全不进弹窗
+  scene.shareUsed.hint = 1
+  scene.modal = null
+  scene.doSkill('hint')
+  if (scene.modal) throw new Error('广告+分享都用尽，不应再进弹窗')
   if (scene.placedCount !== 0) throw new Error('不应有副作用')
   scene.render(ctx)
 })
@@ -450,14 +476,17 @@ guard('广告补次：同一功能连续看两次各 +1，第三次被拦', func
   scene.hintLeft = 0
   for (let i = 1; i <= 2; i++) {
     scene.openAdModal('hint')
-    if (!scene.modal || !scene.modal.L.confirm) throw new Error('第' + i + '次广告弹窗缺失')
-    scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
+    if (!scene.modal || !scene.modal.L.btns) throw new Error('第' + i + '次广告弹窗缺失')
+    // 三按钮里第一个是「看广告 +1」
+    scene.handleModalTouch(scene.modal.L.btns[0].x + 5, scene.modal.L.btns[0].y + 5)
     advance(SIM_SECONDS() + 0.3)
     if (scene.hintLeft !== i) throw new Error('第' + i + '次广告后次数应=' + i + '，实际=' + scene.hintLeft)
     if (scene.adUsed.hint !== i) throw new Error('第' + i + '次广告后 adUsed.hint 应=' + i)
   }
   scene.openAdModal('hint')
-  if (scene.modal) throw new Error('第三次广告应被上限拦住')
+  // 广告满2次后不应再有「看广告」按钮（分享通道仍可留）
+  if (scene.modal && scene.modal.m.buttons.indexOf('看广告 +1') >= 0)
+    throw new Error('第三次广告应被上限拦住（不应有看广告按钮）')
   scene.render(ctx)
 })
 guard('拍板：再来一局重置所有次数', function () {
@@ -765,16 +794,16 @@ guard('指引：5步结构（末步讲金币购买），开头点明目标L7，�
   if (texts.length !== 5) throw new Error('GUIDE_STEPS 应为5步，实际 ' + texts.length)
   if (src.indexOf('merge_guide_seen_v6') < 0) throw new Error('GUIDE_KEY 未升 v6（机制变更需重看引导）')
   if (seg.indexOf('L7 传说肠') >= 0 || seg.indexOf('目标') >= 0) throw new Error('第1步不应再讲目标（留给毕业卡重点突出）')
-  if (seg.indexOf('买') < 0 || seg.indexOf('＋可花金币购买') < 0) throw new Error('引导缺金币购买讲解')
+  if (seg.indexOf('买') < 0 || seg.indexOf('红色＋买') < 0) throw new Error('引导缺金币购买讲解')
   if (seg.indexOf("area: 'buy'") < 0) throw new Error('购买讲解缺 buy 高亮区')
-  // 购买引导强化（主理人拍板）：聚焦可购买卡这张卡，文案明确「点卡片右上角」；不加手指
-  if (src.indexOf('点卡片右上角红色＋可花金币购买') < 0) throw new Error('购买引导文案应明确点右上角＋')
+  // 购买引导强化（主理人拍板）：聚焦可购买卡这张卡，文案明确「点右上角红色＋」；不加手指
+  if (src.indexOf('肠不够？点右上角红色＋买') < 0) throw new Error('购买引导文案应明确点右上角＋')
   const rg = src.slice(src.indexOf('renderGuide(ctx) {'), src.indexOf('renderGraduate(ctx) {'))
   if (rg.indexOf("filter(function (s) { return !!s.buyR })") < 0) throw new Error('购买引导高亮应聚焦可购买卡')
   if (rg.indexOf("drawSticker(ctx, 'pointHand'") >= 0)
     throw new Error('新手引导不应加手指（主理人已撤）')
-  // 「结果留在最后落点」只应出现在第2步那一条，不能单独成步
-  const mergeHit = (seg.match(/结果留在最后落点/g) || []).length
+  // 「结果留在最后放的那格」只应出现在第2步那一条，不能单独成步
+  const mergeHit = (seg.match(/结果留在最后放的那格/g) || []).length
   if (mergeHit !== 1) throw new Error('合成结果说明应只在第2步出现1次，实际 ' + mergeHit)
 })
 guard('D：引导走完进入 graduate（不直接开局）', function () {
@@ -1151,7 +1180,7 @@ guard('本轮⑨：L1~L7 每级专属淡彩背景色，不重复且低饱和', f
   // 棋盘格与投放栏均改用专属淡色，不再用 logic.LEVELS[lv].color 做格底
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  if (src.indexOf('lv === logic.EMPTY ? \'#f6e3c8\' : LEVEL_TINT[lv]') < 0)
+  if (src.indexOf("lv === logic.EMPTY ? '#f6e3c8' : LEVEL_TINT[lv]") < 0)
     throw new Error('棋盘格未使用 LEVEL_TINT')
   if (src.indexOf('ui.fillRR(ctx, r.x, r.y, r.w, r.h, 10, LEVEL_TINT[lv])') < 0)
     throw new Error('投放栏未使用 LEVEL_TINT')
@@ -1238,9 +1267,9 @@ guard('本轮⑮：引导第3步「记住这根」三段演示（纯表现层，
   if (src.indexOf('startGuideDemo') < 0 || src.indexOf('updateGuideDemo') < 0 || src.indexOf('renderGuideDemo') < 0)
     throw new Error('缺演示动画三件套')
   if (src.indexOf('merge_guide_seen_v6') < 0) throw new Error('GUIDE_KEY 未升 v6')
-  // 第3步文案讲清「记住这根/免抢」，且圈顾客栏——气泡才会落在栏上方不挡演示
+  // 第3步文案讲清「抢肠/免抢」，且圈顾客栏——气泡才会落在栏上方不挡演示
   const seg = src.slice(src.indexOf('const GUIDE_STEPS'), src.indexOf('// 新手引导第2步'))
-  if (seg.indexOf('记住这根') < 0 || seg.indexOf('免抢') < 0 || seg.indexOf("area: 'customer'") < 0)
+  if (seg.indexOf('抢肠') < 0 || seg.indexOf('免抢') < 0 || seg.indexOf("area: 'customer'") < 0)
     throw new Error('第3步缺机制讲解或未圈顾客栏')
   if (src.indexOf('GUIDE_DEMO_TEXTS') < 0) throw new Error('缺三段轮播文案')
 
@@ -1545,7 +1574,7 @@ guard('本轮㉓-5：称号铺场景（注册 / 渲染 / 购买 / 装备 / 返�
   SM.switch('merge'); scene.render(ctx)
 })
 
-guard('本轮㉓-6：首页日历+目标进度卡布局（图鉴已删 / 称号入口 / 主按钮紧跟进度卡下方）', function () {
+guard('本轮㉓-6：首页日历+目标进度卡布局（图鉴和开始摆摊上下等宽）', function () {
   const menu = require('../js/scenes/menu.js')
   menu.enter({})
   const ctx2 = Object.create(ctx)
@@ -1562,8 +1591,10 @@ guard('本轮㉓-6：首页日历+目标进度卡布局（图鉴已删 / 称号�
     throw new Error('日历卡与目标进度卡重叠')
   // 主按钮紧跟进度卡下方（间距合理），且完全在屏幕内
   const goalRect = menu.L.cards[1].rect
-  const gap = menu.L.merge.y - (goalRect.y + goalRect.h)
-  if (gap < 8 || gap > 24) throw new Error('开始摆摊按钮未紧跟目标进度卡下方: gap=' + gap)
+  const {gallery, merge} = menu.L
+  if (!gallery || gallery.x !== merge.x || gallery.w !== merge.w || gallery.y + gallery.h >= merge.y) throw new Error("图鉴应在开始摆摊上方且等宽")
+  const gap = gallery.y - (goalRect.y + goalRect.h)
+  if (gap < 8 || gap > 24) throw new Error('图鉴按钮未紧跟目标进度卡下方: gap=' + gap)
   if (menu.L.merge.y + menu.L.merge.h > 667) throw new Error('开始摆摊按钮溢出屏幕')
   // 源码：称号入口跳 titleShop；图鉴彻底删除，目标进度卡+日历保留
   const fs = require('fs')
@@ -1650,16 +1681,22 @@ guard('本轮㉖：金币旁＋按钮 → 看广告 +50 金币，每局最多 2 
   for (let i = 1; i <= 2; i++) {
     scene.up(ca.cx, ca.cy)
     if (!scene.modal || scene.modal.m.title !== '金币不够啦') throw new Error('第' + i + '次点＋未弹金币广告窗')
-    if (scene.modal.m.confirmLabel.indexOf('50') < 0) throw new Error('确认按钮未写 +50 金币')
-    scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
+    const b = scene.modal.m.buttons
+    if (!b || b.indexOf('看广告 +' + scene.COIN_AD_REWARD) < 0) throw new Error('弹窗缺「看广告 +50」按钮，实际 ' + JSON.stringify(b))
+    const b0 = scene.modal.L.btns[0] // 看广告按钮恒为第一个
+    scene.handleModalTouch(b0.x + 5, b0.y + 5)
     advance(4) // 无广告 ID：3 秒模拟倒计时走完
     if (store.state.mergeCoins !== before + 50 * i)
       throw new Error('第' + i + '次应 +50，实际 ' + store.state.mergeCoins)
     if (scene.adUsed.coin !== i) throw new Error('第' + i + '次 adUsed.coin 应=' + i)
   }
+  // 广告用完 2 次后：弹窗仍在，但「看广告」消失，仅剩「分享 +25 金币」通道
   scene.up(ca.cx, ca.cy)
-  if (scene.modal) throw new Error('第三次应被每局 2 次上限拦住')
-  if (store.state.mergeCoins !== before + 100) throw new Error('被拦不应加金币')
+  if (!scene.modal) throw new Error('第三次仍应弹窗（保留分享通道）')
+  const b3 = scene.modal.m.buttons
+  if (b3.indexOf('看广告 +' + scene.COIN_AD_REWARD) >= 0) throw new Error('广告用尽后不应再有看广告按钮')
+  if (b3.indexOf('分享 +25 金币') < 0) throw new Error('广告用尽后应保留分享+25金币')
+  if (store.state.mergeCoins !== before + 100) throw new Error('多弹窗不应加金币')
   scene.render(ctx)
   store.state.mergeCoins = before
 })
@@ -1670,7 +1707,9 @@ guard('本轮㉖：买肠钱不够 → 弹同款金币广告窗（不直接扣�
   store.state.mergeCoins = 0
   scene.buyDrop(2)
   if (!scene.modal || scene.modal.m.title !== '金币不够啦') throw new Error('钱不够应弹金币广告窗')
-  if (scene.modal.m.confirmLabel.indexOf('50') < 0) throw new Error('弹窗确认应写 +50')
+  const bb = scene.modal.m.buttons
+  if (!bb || bb.indexOf('看广告 +' + scene.COIN_AD_REWARD) < 0 || bb.indexOf('分享 +25 金币') < 0)
+    throw new Error('金币弹窗应含看广告+50与分享+25，实际 ' + JSON.stringify(bb))
   if (store.state.mergeCoins !== 0) throw new Error('钱不够不应扣款')
   scene.modal = null
   store.state.mergeCoins = before
@@ -1768,14 +1807,15 @@ guard('交换广告补次：免费2次用尽后看2次广告各+1，第三次被
   scene.swapLeft = 0
   for (let i = 1; i <= 2; i++) {
     scene.openAdModal('swap')
-    if (!scene.modal || !scene.modal.L.confirm) throw new Error('第' + i + '次广告弹窗缺失')
-    scene.handleModalTouch(scene.modal.L.confirm.x + 5, scene.modal.L.confirm.y + 5)
+    if (!scene.modal || !scene.modal.L.btns) throw new Error('第' + i + '次广告弹窗缺失')
+    scene.handleModalTouch(scene.modal.L.btns[0].x + 5, scene.modal.L.btns[0].y + 5) // 三按钮第一个=看广告
     advance(SIM_SECONDS() + 0.3)
     if (scene.swapLeft !== i) throw new Error('第' + i + '次广告后次数应=' + i + '，实际=' + scene.swapLeft)
     if (scene.adUsed.swap !== i) throw new Error('第' + i + '次广告后 adUsed.swap 应=' + i)
   }
   scene.openAdModal('swap')
-  if (scene.modal) throw new Error('第三次广告应被上限拦住')
+  if (scene.modal && scene.modal.m.buttons.indexOf('看广告 +1') >= 0)
+    throw new Error('第三次广告应被上限拦住（不应有看广告按钮）')
   scene.render(ctx)
 })
 guard('合成动画节奏：准备帧0.18s / 每步0.38s（果冻回弹留足时间）', function () {
@@ -2318,7 +2358,7 @@ guard('包体瘦身：入口只注册可达场景，旧场景与旧 BGM 已移�
 })
 
 // ============ 两关流程（主理人 2026-12-16 拍板）============
-guard('两关①：第一关 4×4 / 材料卡+目标卡 / 完整体验(600s+顾客) / 棋盘与其他模块同宽', function () {
+guard('两关①：第一关 4×4 / 材料卡+目标卡 / 无倒计时、无顾客 / 棋盘与其他模块同宽', function () {
   scene.startLevel(1)
   if (scene.level !== 1) throw new Error('应从第一关开始')
   if (scene.grid.length !== 4) throw new Error('第一关棋盘应 4×4')
@@ -2332,13 +2372,13 @@ guard('两关①：第一关 4×4 / 材料卡+目标卡 / 完整体验(600s+顾�
     throw new Error('铁律：棋盘应与顾客栏/功能键同宽（x=12,w=351），当前 ' + scene.L.board.x + ',' + scene.L.board.w)
   if (scene.L.cells[0][0].w !== 81 || scene.L.cells[3][3].x + scene.L.cells[3][3].w !== 354)
     throw new Error('4×4 格子应格81/步进84、左右内边距9')
-  if (scene.tonightLeft !== 600 || scene.cfg.timeLimit !== 600) throw new Error('第一关应有 600s 倒计时')
-  if (scene.cfg.customer !== true) throw new Error('第一关应刷顾客（完整体验）')
-  if (!isFinite(scene.customerTimer)) throw new Error('第一关顾客计时器应启动')
+  if (scene.tonightLeft !== 0 || scene.cfg.timeLimit !== 0) throw new Error('练摊应不限时')
+  if (scene.cfg.customer !== false) throw new Error('练摊不应抢货')
+  if (scene.customerTimer !== Infinity) throw new Error('练摊应关闭顾客计时')
   if (scene.cfg.maxLevel !== 3 || scene.cfg.goalLevel !== 3) throw new Error('第一关上限与目标均为 L3')
   scene.render(ctx)
   advance(1)
-  if (scene.tonightLeft >= 600) throw new Error('第一关倒计时应推进')
+  if (scene.tonightLeft !== 0 || scene.customer) throw new Error('练摊应保持无压力')
 })
 
 guard('选材料行：单底板 + 全部卡均匀铺满 + 目标卡只用 ★ 表达（两关通用）', function () {
@@ -2413,7 +2453,7 @@ guard('两关③：第二关做出 L7 → 传说肠庆祝窗', function () {
   if (scene.modal.buttons.indexOf('继续营业') < 0) throw new Error('庆祝窗缺「继续营业」')
 })
 
-guard('两关④：结算「再来一局」回到第一关', function () {
+guard('两关④：结算「再来一局」回第一关', function () {
   scene.startLevel(2)
   scene.openRunResultModal('time')
   const idx = scene.modal.buttons.indexOf('再来一局')
@@ -2525,7 +2565,7 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
   if (!cwM || parseFloat(cwM[1]) > 280 || parseFloat(cwM[2]) > 270)
     throw new Error('展示卡片应进一步缩小（宽≤280、高≤270）')
   // 气泡下方不要 V 形三角箭头（主理人拍板）
-  const bubbleSeg = introSeg.slice(introSeg.indexOf("ui.text(ctx, '这是本关目标！'"), introSeg.indexOf('ctx.restore()', introSeg.indexOf("ui.text(ctx, '这是本关目标！'")))
+  const bubbleSeg = introSeg.slice(introSeg.indexOf("ui.text(ctx, this.level === 1 ? '本关目标：合成生肠'"), introSeg.indexOf('ctx.restore()', introSeg.indexOf("ui.text(ctx, this.level === 1 ? '本关目标：合成生肠'")))
   if (bubbleSeg.indexOf('ctx.moveTo(cardCX - 9, by + bh') >= 0 || bubbleSeg.indexOf('ctx.lineTo(cardCX, by + bh + 12)') >= 0)
     throw new Error('气泡下方不应有三角箭头')
   // 指示手指用 PNG，加载失败才兜底手绘
@@ -2534,7 +2574,7 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
   if (src.indexOf("drawSticker(ctx, 'pointHand'") < 0)
     throw new Error('开场手指未用 PNG 绘制')
   // 四个真正开局点都触发
-  if (src.indexOf('if (seen) this.beginIntro()') < 0) throw new Error('跳过引导进入未触发开场动画')
+  if (!src.includes('else this.beginIntro()')) throw new Error('跳过教学应播放开场')
   if (src.indexOf('this.beginIntro() // 引导结束') < 0) throw new Error('毕业卡开始吧未触发开场动画')
   if (src.indexOf('self.startLevel(2); self.beginIntro()') < 0) throw new Error('难度加大未触发开场动画')
   if (src.indexOf('self.startLevel(1); self.beginIntro()') < 0) throw new Error('再来一局未触发开场动画')
@@ -2560,7 +2600,7 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
     if (scene.intro) throw new Error('动画应在果冻+短停留+快淡出后（约 2.5s）结束')
     if (scene.tonightLeft !== before) throw new Error('动画结束前倒计时应全程冻结')
     scene.update(0.05) // 结束后再推进：倒计时应恢复
-    if (scene.tonightLeft >= before) throw new Error('动画结束后倒计时才应恢复')
+    if (scene.tonightLeft !== 0) throw new Error('第一关动画结束后仍应不限时')
 
     // 第二关目标 L7
     scene.startLevel(2)
@@ -2973,6 +3013,303 @@ guard('连锁动画修复：两级连锁每级中间态正确（后续级参与�
   clean()
 })
 
+// ---------- 分享到群补次（技能次数用完时的第三条路） ----------
+guard('本轮㉘：分享到群补次（点了就发 / 每功能每局1次 / 广告用完仍可分享）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('SHARE_REWARD_CAP_PER_SKILL') < 0 || src.indexOf('shareForRetry(name)') < 0)
+    throw new Error('缺分享补次接口 shareForRetry')
+  if (src.indexOf("buttons.push('分享 +1')") < 0 || src.indexOf('wx.shareAppMessage') < 0)
+    throw new Error('补次弹窗缺分享按钮/分享调用')
+
+  scene.level = 2; scene.cfg = scene.LEVEL_CFG[2]; scene.buildLayout()
+  scene.beginIntro = function () {}
+  scene.resetRun()
+
+  // 临时注入分享 mock，结束后恢复
+  const oldShare = wx.shareAppMessage
+  const calls = []
+  wx.shareAppMessage = function (o) { calls.push(o) }
+  try {
+    // ① 正常：三按钮齐全
+    scene.hintLeft = 0
+    scene.openAdModal('hint')
+    const btns = scene.modal.m.buttons
+    if (btns.length !== 3 || btns[0] !== '看广告 +1' || btns[1] !== '分享 +1' || btns[2] !== '暂不')
+      throw new Error('补次弹窗应为三按钮，实际 ' + JSON.stringify(btns))
+
+    // ② 点分享：次数+1、shareUsed 记 1、拉起分享带来源 query
+    const before = scene.hintLeft
+    scene.modal.handlers[1]()
+    if (scene.hintLeft !== before + 1) throw new Error('分享后次数未+1')
+    if (scene.shareUsed.hint !== 1) throw new Error('分享次数未记录')
+    if (calls.length !== 1 || String(calls[0].query).indexOf('from=share_retry') < 0)
+      throw new Error('未正确拉起分享面板/带来源参数')
+
+    // ③ 上限：再用完，按钮里不再有分享
+    scene.hintLeft = 0
+    scene.openAdModal('hint')
+    if (scene.modal.m.buttons.indexOf('分享 +1') >= 0)
+      throw new Error('分享达上限后按钮应消失')
+    if (scene.hintLeft !== 0) throw new Error('超限点击不应再发次数')
+
+    // ④ 广告用完但分享未用：弹窗仍保留分享通道
+    scene.adUsed.shuffle = 2
+    scene.shuffleLeft = 0
+    delete scene.shareUsed.shuffle
+    scene.openAdModal('shuffle')
+    const b2 = scene.modal.m.buttons
+    if (b2.indexOf('看广告 +1') >= 0 || b2.indexOf('分享 +1') < 0)
+      throw new Error('广告用完时应只留分享按钮，实际 ' + JSON.stringify(b2))
+  } finally {
+    wx.shareAppMessage = oldShare
+  }
+})
+
+guard('本轮㉙：金币弹窗分享 +25 金币（点了就发 / 每局1次 / 带来源query / 配色青绿）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  if (src.indexOf('shareForCoins()') < 0 || src.indexOf("buttons.push('分享 +' + SHARE_COIN_REWARD + ' 金币')") < 0)
+    throw new Error('缺金币分享接口/按钮')
+  if (src.indexOf('SHARE_BTN') < 0 || src.indexOf("buttonColors.push(SHARE_BTN)") < 0)
+    throw new Error('缺分享按钮青绿配色')
+
+  scene.resetRun()
+  scene.guideIdx = -1; scene.modal = null; scene.adSim = null
+  scene.ox = 0; scene.oy = 0; scene.s = 1
+
+  const oldShare = wx.shareAppMessage
+  const calls = []
+  wx.shareAppMessage = function (o) { calls.push(o) }
+  try {
+    const before = store.state.mergeCoins
+    scene.up(scene.L.coinAddR.cx, scene.L.coinAddR.cy)
+    const btns = scene.modal.m.buttons
+    if (btns.length !== 3 || btns[0] !== '看广告 +50' || btns[1] !== '分享 +25 金币' || btns[2] !== '暂不')
+      throw new Error('金币弹窗三按钮不符，实际 ' + JSON.stringify(btns))
+    // 分享按钮青绿配色
+    const cols = scene.modal.m.buttonColors
+    if (!cols || !cols[1] || cols[1].bg !== '#2fb37a') throw new Error('分享按钮未用青绿配色')
+
+    // 点分享：金币 +25、shareUsed.coin=1、拉起分享带来源
+    const si = btns.indexOf('分享 +25 金币')
+    scene.modal.handlers[si]()
+    if (store.state.mergeCoins !== before + 25) throw new Error('分享应 +25 金币，实际 ' + (store.state.mergeCoins - before))
+    if (scene.shareUsed.coin !== 1) throw new Error('分享金币次数未记录')
+    if (calls.length !== 1 || String(calls[0].query).indexOf('from=share_coin') < 0)
+      throw new Error('未正确拉起分享面板/带来源参数')
+
+    // 再点分享：已达上限，不应再加币
+    const before2 = store.state.mergeCoins
+    scene.shareForCoins()
+    if (store.state.mergeCoins !== before2) throw new Error('每局1次上限：二次分享不应再加币')
+    store.state.mergeCoins = before
+  } finally {
+    wx.shareAppMessage = oldShare
+  }
+})
+
+guard('首次实操、金币购买、进度、首通奖励和无尽纪录', function () {
+  const assert = require('assert')
+  const state = store.state
+  const old = wx.getStorageSync
+  state.nightOpen = false
+  state.legendWins = 0
+  state.mergeCoins = 0
+  try {
+    wx.getStorageSync = () => false
+    scene.beginIntro=realBeginIntro
+    scene.enter({})
+    scene.render(ctx)
+    function tap(row) {
+      const r = scene.L.cells[row][2]
+      scene.up(scene.ox+(r.x+r.w/2)*scene.s,scene.oy+(r.y+r.h/2)*scene.s)
+      advance(1)
+    }
+    assert(scene.intro && scene.intro.lv===3)
+    advance(3)
+    tap(1)
+    assert.equal(state.mergeCoins,1)
+    const buy = scene.modal.handlers[0]
+    scene.closeModal()
+    buy()
+    assert.equal(state.mergeCoins,0)
+    assert.equal(scene.selLevel,2)
+    tap(3)
+    assert.equal(state.galleryTour,'gallery')
+    const balance=state.mergeCoins
+    assert.equal(balance,52)
+    const menu=require('../js/scenes/menu.js')
+    const gallery=require('../js/scenes/gallery.js')
+    const go=SM.G.go
+    let target
+    SM.G.go=name=>{target=name}
+    try{
+      scene.modal.handlers[0]()
+      assert.equal(target,'menu')
+      menu.enter();menu.render(ctx)
+      function click(r){menu.down(r.x+8,r.y+8);menu.up(r.x+8,r.y+8)}
+      click(menu.L.gallery)
+      assert.equal(target,'gallery')
+      gallery.enter();gallery.render(ctx)
+      assert.equal(gallery.lv,2)
+      assert.equal(gallery.k,1)
+      assert.equal(state.galleryTour,'start')
+      menu.enter();menu.render(ctx)
+      click(menu.L.merge)
+      assert.equal(target,'merge')
+      assert.equal(state.galleryTour,'done')
+    } finally {SM.G.go=go}
+    scene.enter({})
+    assert.equal(scene.level,1)
+    assert.equal(scene.lesson,0)
+    scene.openLevelClearModal()
+    assert.equal(state.mergeCoins,balance)
+    scene.modal.handlers[0]()
+    assert.equal(scene.level,2)
+    const before=state.mergeCoins
+    scene.openGameClearModal()
+    scene.openGameClearModal()
+    assert.equal(state.mergeCoins,before+100)
+    assert(require('../js/skins.js').owned(7,5))
+    scene.enter({endless:true})
+    scene.grid[0][0]=7
+    scene.openGameClearModal()
+    assert.equal(scene.grid[0][0],0)
+    assert.equal(state.legendBest,1)
+    assert.equal(scene.cfg.timeLimit,0)
+  } finally {wx.getStorageSync=old;scene.beginIntro=function(){}}
+})
+guard('48 款图鉴PNG 静态预览、购买与换装',function(){
+  const gallery=require('../js/scenes/gallery.js')
+  const skins=require('../js/skins.js')
+  const assert=require('assert')
+  gallery.enter()
+  for(let lv=2;lv<=7;lv++)for(let k=1;k<=8;k++){
+    assert(require('fs').existsSync(__dirname+'/../img/skins/L'+lv+'_'+k+'.png'))
+    gallery.lv=lv
+    gallery.k=k
+    gallery.render(ctx)
+  }
+  gallery.lv=7
+  gallery.k=0
+  gallery.render(ctx)
+  gallery.down(170,250)
+  gallery.up(195,285)
+  assert(gallery.angle===undefined && gallery.zoom===undefined)
+  store.state.mergeCoins=100
+  store.state.mergeCodex=[2]
+  gallery.lv=2
+  gallery.k=0
+  gallery.render(ctx)
+  function tap(x,y){
+    x=gallery.x+x*gallery.s
+    y=gallery.y+y*gallery.s
+    gallery.down(x,y)
+    gallery.up(x,y)
+    gallery.render(ctx)
+  }
+  tap(180,327)
+  assert.equal(store.state.mergeCoins,100)
+  tap(180,505)
+  assert.equal(store.state.worn[2],1)
+  tap(180,505)
+  tap(60,327)
+  tap(180,505)
+  assert.equal(store.state.worn[2],0)
+  tap(180,327)
+  tap(180,505)
+  assert.equal(store.state.mergeCoins,65)
+  assert.equal(store.state.worn[2],1)
+})
+guard('首次练摊、后续首页、旧直通存档从第一关开始',function(){
+  const assert=require('assert')
+  Object.assign(store.state,{hasLaunched:false,nightOpen:false,mergeRuns:0,mergeCodex:[]})
+  assert.equal(store.launchScene(),'merge')
+  assert.equal(store.launchScene(),'menu')
+  store.state.nightOpen=true
+  scene.enter({})
+  assert.equal(scene.level,1)
+  const shop=require('../js/scenes/titleShop.js')
+  shop.enter()
+  shop.render(ctx)
+  assert(!shop.L.night)
+})
+guard('六款合成特效',function(){
+  const assert=require('assert')
+  const gallery=require('../js/scenes/gallery.js')
+  const fx=require('../js/mergeFx.js')
+  const s=store.state
+  gallery.enter()
+  function tap(x,y){
+    x=gallery.x+gallery.s*x
+    y=gallery.y+gallery.s*y
+    gallery.down(x,y);gallery.up(x,y);gallery.render(ctx)
+  }
+  gallery.render(ctx)
+  tap(200,65)
+  assert(gallery.fxTab)
+  s.mergeCoins=0
+  tap(250,510)
+  assert(!fx.owned(1))
+  const original=scene.watchGalleryAd
+  let complete, cancel
+  scene.watchGalleryAd=(ok,fail)=>{complete=ok;cancel=fail}
+  tap(250,510)
+  cancel()
+  assert(!fx.owned(1))
+  s.mergeCoins=1000
+  for(let i=1;i<=6;i++){
+    tap(i%2?80:270,330+Math.floor((i-1)/2)*58)
+    gallery.update(.25)
+    gallery.render(ctx)
+    assert(!fx.owned(i))
+    tap(250,510)
+    if(i<=2){assert(!fx.owned(i));complete();gallery.render(ctx)}
+    assert.equal(s.mergeFx,i)
+    const balance=s.mergeCoins
+    tap(250,510)
+    assert.equal(s.mergeCoins,balance)
+    scene.onAnimStep({step:{row:1,col:1,to:3}})
+    advance(.22)
+    scene.render(ctx)
+  }
+  assert.equal(s.mergeCoins,480)
+  scene.watchGalleryAd=original
+  tap(50,510)
+  assert.equal(s.mergeFx,0)
+  advance(1)
+  assert.equal(scene.bursts.length,0)
+})
+guard('六款广告皮肤看完才发放，不扣金币，换装不重复请求',function(){
+  const assert=require('assert'),gallery=require('../js/scenes/gallery.js')
+  const book=require('../js/skins.js'),s=store.state
+  const original=scene.watchGalleryAd
+  let done,fail,count=0
+  scene.watchGalleryAd=(ok,no)=>{count++;done=ok;fail=no}
+  try{
+    gallery.enter()
+    s.mergeCoins=0
+    function tap(){
+      gallery.render(ctx)
+      const x=gallery.x+180*gallery.s,y=gallery.y+505*gallery.s
+      gallery.down(x,y);gallery.up(x,y)
+    }
+    for(const [lv,k] of [[2,2],[3,1],[4,4],[5,7],[6,3],[7,6]]){
+      assert.equal(book.names.filter((_,i)=>book.adSkin(lv,i)).length,1)
+      gallery.lv=lv;gallery.k=k
+      tap();tap();fail()
+      assert(!book.owned(lv,k))
+      tap();done()
+      assert(book.owned(lv,k))
+      assert.equal(s.worn[lv],k)
+      book.equip(lv,0);tap()
+      assert.equal(s.worn[lv],k)
+    }
+    assert.equal(count,12)
+    assert.equal(s.mergeCoins,0)
+  }finally{scene.watchGalleryAd=original}
+})
 console.log('\n结果: errors=' + errors.length)
 if (errors.length) { errors.forEach(function (e) { console.log('\n' + e) }); process.exit(1) }
 console.log('全部冒烟通过')

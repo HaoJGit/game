@@ -1204,7 +1204,15 @@ const ACHIEVEMENTS = [
   { id: 'a18', name: '交学费不心疼', desc: '暗盘累计亏 300 元还没收手', check: s => s.market && s.market.earnedTotal - s.market.investedTotal <= -300 }
 ]
 
+function launchScene() {
+  if (state.hasLaunched || state.nightOpen || state.mergeRuns > 0 || state.mergeCodex.length) return 'menu'
+  state.hasLaunched = true
+  save()
+  return 'merge'
+}
+
 module.exports = {
+  launchScene,
   state, loadSave, save, resetSave,
   addMergeCoins, spendMergeCoins,
   MERGE_TITLES, unlockCodex, markMergeDay, recordMergeRun, buyMergeTitle, equipMergeTitle, currentTitleName,

@@ -3,6 +3,8 @@
 // 通关进度（全服云统计）、合成图鉴均已删除；出摊日历读本地存档。
 // 不再承载旧经营/债务剧情。换肤系统已删除。场景名保持 'menu'，供其它场景返回。
 
+require('./gallery.js')
+const skins = require('../skins.js')
 const SM = require('../scene.js')
 const store = require('../store.js')
 const ui = require('../ui.js')
@@ -71,6 +73,7 @@ function drawSticker(ctx, key, x, y, w, h) {
   const iw = im.width || im.naturalWidth
   const ih = im.height || im.naturalHeight
   if (!iw || !ih) return false
+  if (skins.sticker(ctx, key, x, y, w, h, im)) return true
   const s = Math.min(w / iw, h / ih)
   const dw = iw * s, dh = ih * s
   try { ctx.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); return true } catch (e) { return false }
@@ -85,6 +88,7 @@ const scene = {
     bg.load()                 // 加载新首页背景（幂等，bg.cover 需要）
     this.press = null
     this.L = null
+    this.toast = null // 清掉上次的客服轻提示
   },
   update() {},
 
@@ -111,15 +115,16 @@ const scene = {
     fatTitle(ctx, '重生之我在', w / 2, y, tSize)
     y += Math.round(tSize * 1.0)
     fatTitle(ctx, '地摊卖淀粉肠', w / 2, y, tSize)
-    // 标题不动；图鉴已删。金币条+日历居中定位锚点固定，
+    // 金币条+日历居中定位锚点固定，
     // 进度卡已移到日历下方，金币条/日历位置保持不动。
     const titleBottom = y + 12
-    const btnH = 50
+    const btnH = h < 620 ? 40 : 46
     const blockH = 38 + 14 + 92 // 金币条 + 间距 + 日历卡
     const anchorBottom = Math.round(h - 165) // 固定参考锚点
     y = titleBottom + Math.max(14, Math.round((anchorBottom - titleBottom - blockH) / 2))
 
     // 金币 + 当前称号条（点右侧去称号铺）
+    y = Math.min(y, h - blockH - GOAL_CARD_H - 2 * btnH - 94)
     const pillW = w - pad * 2, pillH = 38
     ui.fillRR(ctx, pad, y, pillW, pillH, pillH / 2, 'rgba(255,243,224,0.92)')
     ui.strokeRR(ctx, pad, y, pillW, pillH, pillH / 2, WARM.cardLine, 1.5)
@@ -144,7 +149,44 @@ const scene = {
 
     // 开始摆摊主按钮：紧跟目标进度卡下方
     const bw = w - pad * 2
-    L.merge = fatBtn(ctx, pad, y + 12, bw, btnH, '#40c4b5', '#2ea395', '开始摆摊', 18)
+    const galleryY = y + 12
+    const mergeY = galleryY + btnH + 12
+    L.gallery = fatBtn(ctx, pad, galleryY, bw, btnH, '#975ac4', '#673e91', '图鉴', 16)
+    L.merge = fatBtn(ctx, pad, mergeY, bw, btnH, '#40c4b5', '#2ea395', '开始摆摊', 16)
+
+    // 反馈入口：抽象搞笑文案「联系卖肠的」，低调小文字按钮，点它进微信客服会话
+    const fbY = mergeY + btnH + 16
+    const fbLabel = '💬 有好想法？请联系卖肠的'
+    const fbW = 190, fbH = 26
+    const fbX = (w - fbW) / 2
+    ui.fillRR(ctx, fbX, fbY, fbW, fbH, 13, 'rgba(74,43,23,0.32)')
+    ui.text(ctx, fbLabel, w / 2, fbY + fbH / 2, {
+      size: 12, color: '#fff3e0', align: 'center', baseline: 'middle', maxWidth: fbW - 12
+    })
+    L.service = { x: fbX, y: fbY, w: fbW, h: fbH }
+
+    const tour = store.state.galleryTour
+    if (tour === 'gallery' || tour === 'start') {
+      const gallery = tour === 'gallery'
+      const r = gallery ? L.gallery : L.merge
+      ctx.fillStyle = 'rgba(24,14,31,0.62)'
+      ctx.fillRect(0,0,w,h)
+      fatBtn(ctx,r.x,r.y,r.w,r.h,gallery?'#975ac4':'#40c4b5',
+        gallery?'#673e91':'#2ea395',gallery?'图鉴':'开始摆摊',16)
+      ui.strokeRR(ctx,r.x-2,r.y-2,r.w+4,r.h+4,16,'#ffe094',2)
+      const msg = gallery ? '点图鉴，用金币换皮肤' : '从第一关开始，做出生肠再去夜市'
+      ui.fillRR(ctx,r.x,r.y-48,r.w,38,14,'#fff3df')
+      ui.text(ctx,msg,w/2,r.y-29,{size:14,weight:'bold',color:'#6e3924',align:'center',baseline:'middle',maxWidth:r.w-22})
+      ensureSticker('hand','img/pointHand.png')
+      drawSticker(ctx,'hand',r.x+r.w-62,r.y+3,42,42)
+    }
+    // 轻提示（客服不可用/调用失败时）
+    if (this.toast) {
+      ui.fillRR(ctx, w / 2 - 110, h - 46, 220, 32, 16, 'rgba(74,43,23,0.9)')
+      ui.text(ctx, this.toast, w / 2, h - 30, {
+        size: 12, color: '#fff', align: 'center', baseline: 'middle'
+      })
+    }
   },
 
   // 目标进度卡：读本地图鉴 mergeCodex 的历史最高等级，L1~L7 香肠贴纸达成亮色、未达成灰显。
@@ -240,8 +282,45 @@ const scene = {
     if (!start || !this.L) return
     if (Math.abs(x - start.x) > 30 || Math.abs(y - start.y) > 30) return
 
+    const tour = store.state.galleryTour
+    if (tour === 'gallery' && !ui.hit(this.L.gallery,x,y)) return
+    if (tour === 'start') {
+      if (!ui.hit(this.L.merge,x,y)) return
+      store.state.galleryTour = 'done'
+      store.save()
+    }
+    if (ui.hit(this.L.gallery, x, y)) { SM.G.go('gallery'); return }
     if (ui.hit(this.L.merge, x, y)) { SM.G.go('merge'); return }
     if (ui.hit(this.L.titleBtn, x, y)) { SM.G.go('titleShop'); return }
+    if (ui.hit(this.L.service, x, y)) { this.openFeedback(); return }
+  },
+
+  // 打开微信客服会话：必须在 touchEnd 回调里调用（本方法由 up() 触发，天然满足）。
+  // 后台需在公众平台开通「客服」并添加客服人员，否则玩家进会话无人接待。
+  openFeedback() {
+    if (!wx.openCustomerServiceConversation) {
+      this.showToast('当前微信版本不支持客服，请升级微信')
+      return
+    }
+    const self = this
+    try {
+      wx.openCustomerServiceConversation({
+        sessionFrom: 'starch_sausage_home_feedback', // 后台可据此识别来源
+        fail: function (err) {
+          console.warn('[menu] 打开客服失败', err)
+          self.showToast('暂时打不开反馈，稍后再试')
+        }
+      })
+    } catch (e) {
+      console.warn('[menu] 客服调用异常', e)
+      this.showToast('暂时打不开反馈，稍后再试')
+    }
+  },
+
+  showToast(msg) {
+    const self = this
+    this.toast = msg
+    setTimeout(function () { if (self.toast === msg) self.toast = '' }, 1800)
   }
 }
 

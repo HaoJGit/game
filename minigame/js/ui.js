@@ -247,11 +247,12 @@ function drawModal(ctx, W, H, m, L) {
     // 调用方 buttonColors 多为暗红/冷色，统一走暖色胖按钮兜底：首个为主操作暖橙，其余浅奶油
     for (let i = 0; i < m.buttons.length; i++) {
       const primary = i === 0
+      const custom = m.buttonColors && m.buttonColors[i]
       modalFatBtn(ctx, L.btns[i].x, L.btns[i].y, L.btns[i].w, L.btns[i].h, m.buttons[i], {
-        bg: primary ? '#ff9a4d' : '#f0dcc0',
-        edge: primary ? '#c9601f' : '#c9a67c',
-        border: primary ? '#c9601f' : '#b98a5e',
-        color: primary ? '#fff' : '#7a3f22',
+        bg: custom ? custom.bg : (primary ? '#ff9a4d' : '#f0dcc0'),
+        edge: custom ? custom.edge : (primary ? '#c9601f' : '#c9a67c'),
+        border: custom ? custom.border : (primary ? '#c9601f' : '#b98a5e'),
+        color: custom ? custom.color : (primary ? '#fff' : '#7a3f22'),
         size: m.buttonSize || 13
       })
     }

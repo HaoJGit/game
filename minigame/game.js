@@ -4,7 +4,7 @@
 // 初始化画布、主循环、全局触摸分发、场景管理
 
 const SceneManager = require('./js/scene.js')
-// 包体瘦身：仅注册可达场景。启动直接进 merge，merge→menu→titleShop→menu。
+// 注册游戏场景
 require('./js/scenes/menu.js')
 require('./js/scenes/merge.js')
 require('./js/scenes/titleShop.js')
@@ -125,6 +125,6 @@ function roundRect(c, x, y, w, h, r) {
   c.closePath()
 }
 
-// 启动：直接进入合成玩法（新合成版为首屏；不再经过旧序章/旧菜单/旧烤肠场景）
-SceneManager.switch('merge')
+// 首次练摊，后续启动回首页
+SceneManager.switch(store.launchScene())
 loop()
