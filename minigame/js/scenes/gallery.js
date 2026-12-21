@@ -28,7 +28,7 @@ const scene={
     this.touring=state.galleryTour==='gallery'
     if(this.touring){
       this.lv=2
-      this.k=1
+      this.k=3
       state.galleryTour='start'
       require('../store.js').save()
     }

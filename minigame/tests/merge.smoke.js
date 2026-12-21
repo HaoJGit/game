@@ -3153,7 +3153,7 @@ guard('首次实操、金币购买、进度、首通奖励和无尽纪录', func
       assert.equal(target,'gallery')
       gallery.enter();gallery.render(ctx)
       assert.equal(gallery.lv,2)
-      assert.equal(gallery.k,1)
+      assert.equal(gallery.k,3)
       assert.equal(state.galleryTour,'start')
       menu.enter();menu.render(ctx)
       click(menu.L.merge)
@@ -3209,18 +3209,18 @@ guard('48 款图鉴PNG 静态预览、购买与换装',function(){
     gallery.up(x,y)
     gallery.render(ctx)
   }
-  tap(180,327)
+  tap(60,387)
   assert.equal(store.state.mergeCoins,100)
   tap(180,505)
-  assert.equal(store.state.worn[2],1)
+  assert.equal(store.state.worn[2],3)
   tap(180,505)
   tap(60,327)
   tap(180,505)
   assert.equal(store.state.worn[2],0)
-  tap(180,327)
+  tap(60,387)
   tap(180,505)
-  assert.equal(store.state.mergeCoins,65)
-  assert.equal(store.state.worn[2],1)
+  assert.equal(store.state.mergeCoins,50)
+  assert.equal(store.state.worn[2],3)
 })
 guard('首次练摊、后续首页、旧直通存档从第一关开始',function(){
   const assert=require('assert')
@@ -3281,7 +3281,7 @@ guard('六款合成特效',function(){
   advance(1)
   assert.equal(scene.bursts.length,0)
 })
-guard('六款广告皮肤看完才发放，不扣金币，换装不重复请求',function(){
+guard('樱花和青瓷共十二款广告皮肤看完才发放，不扣金币，换装不重复请求',function(){
   const assert=require('assert'),gallery=require('../js/scenes/gallery.js')
   const book=require('../js/skins.js'),s=store.state
   const original=scene.watchGalleryAd
@@ -3295,8 +3295,8 @@ guard('六款广告皮肤看完才发放，不扣金币，换装不重复请求'
       const x=gallery.x+180*gallery.s,y=gallery.y+505*gallery.s
       gallery.down(x,y);gallery.up(x,y)
     }
-    for(const [lv,k] of [[2,2],[3,1],[4,4],[5,7],[6,3],[7,6]]){
-      assert.equal(book.names.filter((_,i)=>book.adSkin(lv,i)).length,1)
+    for(let lv=2;lv<=7;lv++) for(const k of [1,2]){
+      assert.deepStrictEqual(book.names.filter((_,i)=>book.adSkin(lv,i)),["樱花","青瓷"])
       gallery.lv=lv;gallery.k=k
       tap();tap();fail()
       assert(!book.owned(lv,k))
@@ -3306,7 +3306,7 @@ guard('六款广告皮肤看完才发放，不扣金币，换装不重复请求'
       book.equip(lv,0);tap()
       assert.equal(s.worn[lv],k)
     }
-    assert.equal(count,12)
+    assert.equal(count,24)
     assert.equal(s.mergeCoins,0)
   }finally{scene.watchGalleryAd=original}
 })

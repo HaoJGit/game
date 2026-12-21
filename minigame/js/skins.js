@@ -12,8 +12,8 @@ function grant(lv,k) {
   if (!state.skinBook) state.skinBook = {}
   state.skinBook[lv*10+k] = true
 }
-function adSkin(lv,k) { return [22,31,44,57,63,76].includes(lv*10+k) }
-function price(lv,k) { return 10*lv + 15*k }
+function adSkin(lv,k) { return lv>=2 && lv<=7 && (k===1 || k===2) }
+function price(lv,k) { return lv===2 && k===3 ? 50 : 10*lv + 15*k }
 function equip(lv,k) {
   if (!(lv>=2 && lv<=7 && k>=0 && k<names.length)) return
   if (!owned(lv,k)) {
