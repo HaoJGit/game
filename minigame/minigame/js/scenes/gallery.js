@@ -79,23 +79,25 @@ const scene={
       text('L'+i,x+26,104,11,i===lv?'#bfffee':'#b2adcc')
       text(levels[i].name,x+26,122,13)
     }
-    const glow=c.createRadialGradient(187,197,0,187,197,61)
+    // 主视觉区压缩 152→128（主图 197→185 / r56→52），省下的高度给网格行距和底部留白
+    const glow=c.createRadialGradient(187,187,0,187,187,58)
     glow.addColorStop(0,book.colors[k][0])
     glow.addColorStop(1,'#17162b')
     c.fillStyle=glow
-    c.fillRect(0,136,375,152)
-    book.draw(c,lv,k,187,197,56)
-    text(book.names[k]+' · '+levels[lv].name,187,265,17)
-    text(this.touring?'金币可买皮肤，点左上角回首页继续':'点选皮肤预览',187,286,12,this.touring?'#ffda87':'#c5bddc')
+    c.fillRect(0,136,375,137)
+    book.draw(c,lv,k,187,187,49)
+    text(book.names[k]+' · '+levels[lv].name,187,249,17)
+    text(this.touring?'金币可买皮肤，点左上角回首页继续':'点选皮肤预览',187,270,12,this.touring?'#ffda87':'#c5bddc')
+    // 皮肤网格：行距 60→66（按钮 53→54），9 款分 3 行，整体更透气
     for(let i=0;i<book.names.length;i++){
-      const x=16+(i%3)*117,y=301+Math.floor(i/3)*60
+      const x=16+(i%3)*117,y=282+Math.floor(i/3)*66
       const status=equipped===i?'已装备':i===0?'免费':book.owned(lv,i)?'已拥有':
         lv===7&&i===5?'首通奖励':book.adSkin(lv,i)?'看广告':book.price(lv,i)+' 金币'
-      btn(x,y,109,53,'',()=>{this.k=i},i===k?'#354c57':'#302e48')
-      if(i===k) ui.strokeRR(c,x,y,109,53,11,'#66e0cc',2)
-      book.draw(c,lv,i,x+26,y+26,21)
-      text(book.names[i],x+77,y+17,14)
-      text(status,x+77,y+37,11,equipped===i?'#82edce':'#ffcf83')
+      btn(x,y,109,54,'',()=>{this.k=i},i===k?'#354c57':'#302e48')
+      if(i===k) ui.strokeRR(c,x,y,109,54,11,'#66e0cc',2)
+      book.draw(c,lv,i,x+26,y+27,21)
+      text(book.names[i],x+77,y+18,14)
+      text(status,x+77,y+38,11,equipped===i?'#82edce':'#ffcf83')
     }
     const ad=book.adSkin(lv,k)&&!book.owned(lv,k)
     const price=book.price(lv,k)

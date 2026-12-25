@@ -12,8 +12,8 @@ function grant(lv,k) {
   if (!state.skinBook) state.skinBook = {}
   state.skinBook[lv*10+k] = true
 }
-function adSkin(lv,k) { return lv>=2 && lv<=7 && (k===1 || k===2) }
-function price(lv,k) { return lv===2 && k===3 ? 50 : 10*lv + 15*k }
+function adSkin(lv,k) { return lv>=2 && lv<=7 && k===1 } // 仅樱花看广告送；青瓷(k=2)改为付费购买
+function price(lv,k) { return (lv===2 && k===3 ? 50 : 10*lv + 15*k) * 2 } // 付费皮肤价格×2（主理人 2026-12-22 拍板）
 function equip(lv,k) {
   if (!(lv>=2 && lv<=7 && k>=0 && k<names.length)) return
   if (!owned(lv,k)) {

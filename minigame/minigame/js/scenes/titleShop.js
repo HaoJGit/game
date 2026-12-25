@@ -98,7 +98,7 @@ const scene = {
     ui.text(ctx, '称号铺', w / 2, 42, {
       size: 20, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle'
     })
-    ui.text(ctx, '纯装饰 · 游玩时可见', w / 2, 82, {
+    ui.text(ctx, '逐级解锁 · 首页与游玩时可见', w / 2, 82, {
       size: 12, color: 'rgba(255,243,224,0.85)', align: 'center', baseline: 'middle'
     })
 
@@ -112,6 +112,8 @@ const scene = {
       const t = titles[i]
       const isOwned = owned.indexOf(t.id) >= 0
       const isCur = cur === t.id
+      const unlocked = store.canBuyMergeTitle(t.id)
+      const prevName = i > 0 ? titles[i - 1].name : ''
       // 卡片铺对应称号的背景图（纯装饰）；叠奶油半透明遮罩保证文字可读，缺图退回纯奶油底
       const cx = pad, cy = y, cw = w - pad * 2
       const drewBg = coverCard(ctx, cardImgs[t.id], cx, cy, cw, cardH, 14)
@@ -137,34 +139,45 @@ const scene = {
           size: 11, weight: 'bold', color: WARM.brownDeep, align: 'center', baseline: 'middle'
         })
       }
-      ui.text(ctx, t.desc, pad + 16, y + 58, {
+      ui.text(ctx, t.desc, pad + 16, y + 56, {
         size: 12, color: 'rgba(122,63,34,0.8)', align: 'left', baseline: 'middle', maxWidth: w - pad * 2 - 32
       })
+      // 特殊效果单独一行写清楚（烤肠传说：装备后开始摆摊直进第二关）
+      if (t.effect) {
+        ui.text(ctx, '✦ ' + t.effect, pad + 16, y + 78, {
+          size: 11, weight: 'bold', color: '#b5672f', align: 'left', baseline: 'middle',
+          maxWidth: w - pad * 2 - 124
+        })
+      }
 
-      // 操作按钮：未拥有=购买（价），已拥有非当前=装备，当前=禁用
+      // 操作按钮：当前=禁用，已拥有=装备，未解锁=锁定，已解锁=购买（价）
       let label, fill, dark
       if (isCur) { label = '当前称号'; fill = '#cbb99c'; dark = '#a99681' }
       else if (isOwned) { label = '装备'; fill = '#40c4b5'; dark = '#2ea395' }
+      else if (!unlocked) { label = '🔒 未解锁'; fill = '#c7b7a3'; dark = '#a89681' }
       else { label = '🪙 ' + t.price; fill = '#ff8a3d'; dark = '#d96f22' }
       const bw = 92, bh = 36
       const bx = w - pad - bw - 12, by = y + cardH - bh - 14
-      const btn = fatBtn(ctx, bx, by, bw, bh, fill, dark, label, 14,
-        { color: isCur ? '#fff' : '#fff' })
-      L.cards.push({ id: t.id, owned: isOwned, cur: isCur, price: t.price, btn: btn })
+      const btn = fatBtn(ctx, bx, by, bw, bh, fill, dark, label, 14)
+      L.cards.push({ id: t.id, owned: isOwned, cur: isCur, unlocked: unlocked,
+        prevName: prevName, price: t.price, btn: btn })
       y += cardH + gap
     }
 
     // 底部说明
-    ui.text(ctx, '称号只是名头，烤肠的还是那个味儿～', w / 2, h - 30, {
+    ui.text(ctx, '称号逐级解锁，烤肠的还是那个味儿～', w / 2, h - 30, {
       size: 12, color: 'rgba(255,243,224,0.85)', align: 'center', baseline: 'middle'
     })
 
     // 确认弹窗（购买）
     if (this.modal) this.renderModal(ctx, w, h)
-    // toast
+    // toast：统一贴顶部（画在弹窗遮罩之上），不再放底部
     if (this.toast) {
-      ui.fillRR(ctx, w / 2 - 90, h - 84, 180, 34, 17, 'rgba(74,43,23,0.9)')
-      ui.text(ctx, this.toast, w / 2, h - 67, { size: 13, color: '#fff', align: 'center', baseline: 'middle' })
+      ui.fillRR(ctx, w / 2 - 100, 88, 200, 32, 16, 'rgba(74,43,23,0.94)')
+      ui.strokeRR(ctx, w / 2 - 100, 88, 200, 32, 16, '#ffd97a', 1.5)
+      ui.text(ctx, this.toast, w / 2, 104, {
+        size: 12, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle', maxWidth: 180
+      })
     }
   },
 
@@ -214,14 +227,24 @@ const scene = {
         if (store.equipMergeTitle(c.id)) this.showToast('已换上「' + this.titleName(c.id) + '」')
         return
       }
+      // 递进购买：必须先买上一档，不可跳级
+      if (!c.unlocked) {
+        this.showToast('要先买「' + c.prevName + '」才能解锁哦')
+        return
+      }
       // 未拥有：确认购买
       const self = this
       const id = c.id, price = c.price, name = this.titleName(id)
       const affordable = store.state.mergeCoins >= price
+      const def = (function () {
+        const list = store.MERGE_TITLES
+        for (let k = 0; k < list.length; k++) if (list[k].id === id) return list[k]
+        return null
+      })()
       this.modal = {
         title: affordable ? '买下「' + name + '」？' : '金币不够',
         lines: affordable
-          ? ['花 ' + price + ' 金币，换个响亮名头', '只是好看，不加成任何数值']
+          ? ['花 ' + price + ' 金币，换个响亮名头', def && def.effect ? def.effect : '只是好看，不加成任何数值']
           : ['还差 ' + (price - store.state.mergeCoins) + ' 金币', '去合成几根肠再来吧～'],
         noLabel: '再想想',
         yesLabel: affordable ? '买！' : '知道了',

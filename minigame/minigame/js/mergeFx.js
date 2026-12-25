@@ -97,14 +97,15 @@ function panel(scene,c,btn,text) {
   const id=scene.fxId, active=store.state.mergeFx||0
   const time=scene.fxTime%1.45
   const size=22+4*Math.sin(Math.min(time*4,1)*Math.PI)
-  require('./skins.js').draw(c,4,(store.state.worn||{})[4]||0,187,207,size)
-  draw(c,id,187,207,time,1.18)
-  text(names[id],187,282,18)
+  // 主视觉上移、网格行距 58→66，与食材图鉴 tab 统一透气风格
+  require('./skins.js').draw(c,4,(store.state.worn||{})[4]||0,187,195,size)
+  draw(c,id,187,195,time,1.18)
+  text(names[id],187,270,18)
   for(let i=1;i<names.length;i++){
-    const x=16+(i-1)%2*175,y=307+Math.floor((i-1)/2)*58
-    btn(x,y,168,50,'',()=>{scene.fxId=i;scene.fxTime=0},id===i?'#26766e':null)
-    text(names[i],x+84,y+15,14)
-    text(active===i?'已装备':owned(i)?'已拥有':adFx(i)?'看一次广告':prices[i]+' 金币',x+84,y+35,12,'#ffda87')
+    const x=16+(i-1)%2*175,y=290+Math.floor((i-1)/2)*66
+    btn(x,y,168,54,'',()=>{scene.fxId=i;scene.fxTime=0},id===i?'#26766e':null)
+    text(names[i],x+84,y+17,14)
+    text(active===i?'已装备':owned(i)?'已拥有':adFx(i)?'看一次广告':prices[i]+' 金币',x+84,y+38,12,'#ffda87')
   }
   const ad=adFx(id)&&!owned(id)
   const ready=ad||owned(id)||store.state.mergeCoins>=prices[id]

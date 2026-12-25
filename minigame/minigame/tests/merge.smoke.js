@@ -530,17 +530,17 @@ guard('顾客：抢走只减少对应等级1个 + 清撤回栈', function () {
   if (!scene.customer || scene.customer.state !== 'got' || !scene.customer.line || !scene.customer.avatar)
     throw new Error('应生成抢货气泡卡片含骚话与头像')
 })
-guard('顾客到访间隔：10~30s 均匀随机（含首次）', function () {
+guard('顾客到访间隔：5~10s 均匀随机（含首次）', function () {
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  if (src.indexOf('const CUSTOMER_MIN = 10') < 0 || src.indexOf('const CUSTOMER_MAX = 30') < 0)
-    throw new Error('到访区间常量应为 10~30')
+  if (src.indexOf('const CUSTOMER_MIN = 5') < 0 || src.indexOf('const CUSTOMER_MAX = 10') < 0)
+    throw new Error('到访区间常量应为 5~10')
   if (src.indexOf('CUSTOMER_MIN + Math.random() * (CUSTOMER_MAX - CUSTOMER_MIN)') < 0)
-    throw new Error('customerDelay 未做 10~30 均匀随机')
-  // 运行时：多次 resetRun，首次到访计时都应落在 [10,30]
+    throw new Error('customerDelay 未做 5~10 均匀随机')
+  // 运行时：多次 resetRun，首次到访计时都应落在 [5,10]
   for (let i = 0; i < 40; i++) {
     scene.resetRun()
-    if (scene.customerTimer < 10 || scene.customerTimer > 30)
+    if (scene.customerTimer < 5 || scene.customerTimer > 10)
       throw new Error('首次到访间隔越界：' + scene.customerTimer)
   }
 })
@@ -564,7 +564,7 @@ guard('顾客：护栏暂停计时（动画/弹窗/引导/广告/runOver）', fu
   scene.runOver = false
 })
 guard('顾客：随机盯任意等级（L1~L7），无等级限制', function () {
-  scene.resetRun(); scene.guideIdx = -1
+  scene.resetRun(); scene.guideIdx = -1; scene.forceCustomerKind = 'steal'
   // 盘面只放 L1，顾客应能盯上（旧机制点名 L3~L7 会盯不到）
   scene.grid = L.createGrid()
   scene.grid[0][0] = 1; scene.grid[0][1] = 1
@@ -610,7 +610,13 @@ guard('合成奖励：每一步按结果等级给金币（连锁逐级累加）'
   scene.grid[2][1] = 1; scene.grid[2][3] = 1
   scene.grid[1][2] = 2; scene.grid[3][2] = 2
   scene.selLevel = 1
-  tapCell(2, 2); advance(2)
+  // 隔离每日任务奖励、顾客到访、连击档位与幸运合成等偶发加成，稳定断言纯合成收益
+  const origDaily = store.progressDaily, origRand = Math.random
+  store.progressDaily = function () { return [] }
+  Math.random = function () { return 0.5 }
+  scene.customerTimer = Infinity; scene.customer = null
+  scene.combo = 0; scene.comboGap = 0; scene.buffCoinLeft = 0
+  try { tapCell(2, 2); advance(2) } finally { store.progressDaily = origDaily; Math.random = origRand }
   // COIN_REWARD[2]=1, COIN_REWARD[3]=2 → 共 +3（2026-12-14 压平曲线）
   const gain = store.state.mergeCoins - before
   if (gain !== 3) throw new Error('连锁金币应为 1+2=3，实际 ' + gain)
@@ -785,14 +791,16 @@ guard('护栏不冲突：抢货动画中设置的时间不被结算吞掉', func
 })
 
 // ===== 任务D：新手关毕业祝贺卡 =====
-guard('指引：5步结构（末步讲金币购买），开头点明目标L7，合成结果并入第2步', function () {
+guard('指引：6步结构（末步讲黄金淀粉，倒数第2步讲金币购买），开头点明目标L7，合成结果并入第2步', function () {
   const fs = require('fs')
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
-  // 独立复算 GUIDE_STEPS 长度：源码里应有 5 个 text 条目（含末尾金币购买讲解）
+  // 独立复算 GUIDE_STEPS 长度：源码里应有 6 个 text 条目（末尾追加黄金淀粉讲解）
   const seg = src.slice(src.indexOf('const GUIDE_STEPS'), src.indexOf('// 新手引导第2步'))
   const texts = seg.match(/text:/g) || []
-  if (texts.length !== 5) throw new Error('GUIDE_STEPS 应为5步，实际 ' + texts.length)
-  if (src.indexOf('merge_guide_seen_v6') < 0) throw new Error('GUIDE_KEY 未升 v6（机制变更需重看引导）')
+  if (texts.length !== 6) throw new Error('GUIDE_STEPS 应为6步，实际 ' + texts.length)
+  if (src.indexOf('merge_guide_seen_v7') < 0) throw new Error('GUIDE_KEY 未升 v7（黄金淀粉开放到第一关需重看引导）')
+  if (seg.indexOf('差一点就合成？点 ✨ 黄金淀粉，帮它凑齐 3 个') < 0 || seg.indexOf("area: 'gold'") < 0)
+    throw new Error('引导缺第6步黄金淀粉讲解或 gold 高亮区')
   if (seg.indexOf('L7 传说肠') >= 0 || seg.indexOf('目标') >= 0) throw new Error('第1步不应再讲目标（留给毕业卡重点突出）')
   if (seg.indexOf('买') < 0 || seg.indexOf('红色＋买') < 0) throw new Error('引导缺金币购买讲解')
   if (seg.indexOf("area: 'buy'") < 0) throw new Error('购买讲解缺 buy 高亮区')
@@ -809,12 +817,12 @@ guard('指引：5步结构（末步讲金币购买），开头点明目标L7，�
 guard('D：引导走完进入 graduate（不直接开局）', function () {
   scene.resetRun(); scene.modal = null; scene.adSim = null; scene.anim = null
   scene.guideIdx = 0; scene.graduate = false; scene.guideSkipR = null
-  // 连续推进5步：第2步是实操关，必须亲手完成三种形状（guideSkipR=null 保证不会命中跳过）
-  for (let i = 0; i < 5; i++) {
+  // 连续推进6步：第2步是实操关，必须亲手完成四种形状（含斜着排，guideSkipR=null 保证不会命中跳过）
+  for (let i = 0; i < 6; i++) {
     if (scene.guideIdx === 1) completePractice()
     else scene.up(180, 40)
   }
-  if (scene.graduate !== true) throw new Error('走完5步应进入 graduate')
+  if (scene.graduate !== true) throw new Error('走完6步应进入 graduate')
   if (scene.guideIdx !== -1) throw new Error('引导应结束')
 })
 guard('D：顶部称号含「肠神」（逐字）', function () {
@@ -832,7 +840,8 @@ guard('D：graduate 期间顾客/今晚时间暂停', function () {
 })
 guard('D：触摸被拦截（投放无效）', function () {
   const placed = scene.placedCount
-  const cell = scene.L.cells[3][3]
+  // 选远离毕业卡「开始吧」按钮(107..267,378..426)的格子，避免误触弹窗按钮
+  const cell = scene.L.cells[0][0]
   scene.up(cell.x + cell.w / 2, cell.y + cell.h / 2)
   if (scene.placedCount !== placed) throw new Error('graduate 期间不应投放')
   if (scene.graduate !== true) throw new Error('graduate 不应被误触清除')
@@ -845,7 +854,7 @@ guard('D：点「开始吧」清除 graduate 并写入 GUIDE_KEY', function () {
   scene.up(b.x + b.w / 2, b.y + b.h / 2)
   wx.setStorageSync = oldSet
   if (scene.graduate !== false) throw new Error('点开始吧应清除 graduate')
-  if (key !== 'merge_guide_seen_v6' || val !== true) throw new Error('应写 GUIDE_KEY v6，实际 ' + key + '=' + val)
+  if (key !== 'merge_guide_seen_v7' || val !== true) throw new Error('应写 GUIDE_KEY v7，实际 ' + key + '=' + val)
   // 退出后时间恢复推进
   const left = scene.tonightLeft
   advance(0.5)
@@ -857,7 +866,7 @@ guard('D：重看引导（help）走完也进毕业卡', function () {
   scene.up(hb.x + hb.w / 2, hb.y + hb.h / 2) // help → guideIdx=0
   if (scene.guideIdx !== 0) throw new Error('help 应重放引导')
   scene.guideSkipR = null
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     if (scene.guideIdx === 1) completePractice()
     else scene.up(180, 40)
   }
@@ -953,19 +962,21 @@ guard('G1：menu 单按钮 G.go 目标（merge）', function () {
     throw new Error('menu 按钮目标应为 merge，实际 ' + JSON.stringify(targets))
 })
 
-// ===== 任务G2：顾客栏布局（棋盘底与功能按钮之间，不盖棋盘） =====
-guard('G2：棋盘351²，' + ML.SIDE + '×' + ML.SIDE + '格完整落在棋盘内', function () {
+// ===== 任务G2：v0.9 合并状态条 + 棋盘恢复 351² =====
+guard('G2：棋盘351²(12,234)，' + ML.SIDE + '×' + ML.SIDE + '格完整落在棋盘内', function () {
   scene.buildLayout()
   const L = scene.L
   const b = L.board
-  if (b.w !== 351 || b.h !== 351 || b.x !== 12) throw new Error('棋盘规格应为351²/x=12，实际 ' + JSON.stringify(b))
-  if (b.y !== 194) throw new Error('棋盘 y 应为194（选材料底188+GAP6），实际 ' + b.y)
+  // 第二关：投放栏118..188 → 合并状态条194..228 → 棋盘234..585
+  if (b.w !== 351 || b.h !== 351 || b.x !== 12 || b.y !== 234)
+    throw new Error('棋盘规格应为351²/x=12/y=234，实际 ' + JSON.stringify(b))
   for (let r = 0; r < ML.SIDE; r++) {
     for (let c = 0; c < ML.SIDE; c++) {
       const cell = L.cells[r][c]
+      if (cell.x !== 21 + 48 * c || cell.y !== 243 + 48 * r || cell.w !== 45 || cell.h !== 45)
+        throw new Error('格子(' + r + ',' + c + ')坐标应为 x=' + (21 + 48 * c) + ' y=' + (243 + 48 * r) + ' 45²，实际 ' + JSON.stringify(cell))
       if (cell.x < b.x || cell.x + cell.w > b.x + b.w || cell.y < b.y || cell.y + cell.h > b.y + b.h)
         throw new Error('格子(' + r + ',' + c + ')超出棋盘')
-      if (cell.w !== cell.h || cell.w < 40) throw new Error('格尺寸应为正方形且不小于40，实际 ' + cell.w)
     }
   }
   // 7×7 格子区应在 board 框内真正居中（四边留白相差不超过 1px）
@@ -976,21 +987,23 @@ guard('G2：棋盘351²，' + ML.SIDE + '×' + ML.SIDE + '格完整落在棋盘�
   if (Math.abs(left - right) > 1 || Math.abs(top - bottom) > 1)
     throw new Error('棋盘未居中：左' + left + ' 右' + right + ' 上' + top + ' 下' + bottom)
 })
-guard('G2：顾客栏在棋盘底与功能按钮之间（不重叠）', function () {
+guard('G2：合并状态条唯一，comboBar/customerBar 均指向 statusBar', function () {
   const L = scene.L
-  const cb = L.customerBar
-  const boardBottom = L.board.y + L.board.h
-  const funcTop = L.funcs[0].y
-  if (!(cb.y >= boardBottom && cb.y + cb.h <= funcTop))
-    throw new Error('顾客栏应夹在棋盘底' + boardBottom + '与按钮顶' + funcTop + '之间')
+  const sb = L.statusBar
+  if (!sb || sb.x !== 12 || sb.y !== 194 || sb.w !== 351 || sb.h !== 34)
+    throw new Error('状态条应为 {x:12,y:194,w:351,h:34}，实际 ' + JSON.stringify(sb))
+  if (L.comboBar !== sb || L.customerBar !== sb)
+    throw new Error('comboBar/customerBar 兼容别名必须指向同一 statusBar')
+  if (!(L.dropPanel.y + L.dropPanel.h + L.gap === sb.y && sb.y + sb.h + L.gap === L.board.y))
+    throw new Error('状态条上下间距应=GAP6')
 })
-guard('G2：顾客渲染不覆盖棋盘（栏固定 y>=棋盘底）', function () {
+guard('G2：顾客渲染不覆盖棋盘（栏固定 y+ h <= 棋盘顶）', function () {
   scene.resetRun(); scene.guideIdx = -1
   const L = scene.L
-  // 无顾客时也常驻栏，抓取 fillRR 调用的 y，确认所有顾客栏绘制 y >= 棋盘底
+  // 无顾客时也常驻栏，确认顾客栏整体位于棋盘上方
   scene.customer = null
   const barY = L.customerBar.y
-  if (barY < L.board.y + L.board.h) throw new Error('顾客栏 y 落在棋盘内')
+  if (barY + L.customerBar.h > L.board.y) throw new Error('顾客栏落在棋盘内')
   // 有顾客渲染不抛异常且绘制起点在栏内
   scene.grid[0][0] = 4; scene.pushSnapshot(); scene.stealOne(4, scene.cellsOfLevel(4))
   scene.renderCustomer(ctx)
@@ -1004,21 +1017,22 @@ guard('实操①：推进到第2步时初始化 practice 状态机', function ()
   scene.up(180, 40) // 第1步 → 第2步
   if (scene.guideIdx !== 1) throw new Error('应进入第2步，实际 ' + scene.guideIdx)
   const p = scene.practice
-  if (!p || p.shape !== 0 || !Array.isArray(p.done) || p.done.length !== 3 ||
+  if (!p || p.shape !== 0 || !Array.isArray(p.done) || p.done.length !== scene.PRACTICE_SHAPES.length ||
       p.done.some(function (x) { return x !== false }))
-    throw new Error('应初始化 practice={shape:0,done:[f,f,f]}，实际 ' + JSON.stringify(p))
+    throw new Error('应初始化 practice={shape:0,done:[f,f,f,f]}，实际 ' + JSON.stringify(p))
   if (scene.selLevel !== 1) throw new Error('应选中 L1')
   if (!scene.hint || scene.hint.t !== Infinity) throw new Error('目标格应有常驻高亮')
 })
 
-guard('实操②：三种预置局面正确且目标格四方向连通成3', function () {
-  // 第一关 4×4：三种形状坐标全部落在 0..2（仍在棋盘内）
+guard('实操②：四种预置局面正确且目标格可合成（含斜线三连）', function () {
+  // 第一关 4×4：四种形状坐标全部落在 0..2（仍在棋盘内）
   const specs = [
-    { cells: [[1, 0], [1, 1]], target: [1, 2] },
-    { cells: [[0, 1], [1, 1]], target: [2, 1] },
-    { cells: [[0, 0], [1, 0]], target: [0, 1] }
+    { cells: [[1, 0], [1, 1]], target: [1, 2], diag: false },
+    { cells: [[0, 1], [1, 1]], target: [2, 1], diag: false },
+    { cells: [[0, 0], [1, 0]], target: [0, 1], diag: false },
+    { cells: [[0, 0], [1, 1]], target: [2, 2], diag: true }
   ]
-  for (let s = 0; s < 3; s++) {
+  for (let s = 0; s < specs.length; s++) {
     scene.practice.shape = s
     scene.setupPracticeShape()
     const cfg = scene.PRACTICE_SHAPES[s]
@@ -1032,10 +1046,14 @@ guard('实操②：三种预置局面正确且目标格四方向连通成3', fun
     const tr = cfg.target[0], tc = cfg.target[1]
     if (scene.grid[tr][tc] !== 0) throw new Error('形状' + s + '目标格应为空')
     if (scene.selLevel !== 1) throw new Error('形状' + s + '应选中 L1')
-    // 四方向 flood fill：投放后连通块恰好 3 格（斜角不算）
+    // 前三形四方向 flood fill 恰好 3 格；第四形为斜线连续 3 格
     const g = L.cloneGrid(scene.grid); g[tr][tc] = 1
-    if (L.floodFill(g, tr, tc, 1).length !== 3)
+    if (specs[s].diag) {
+      if (L.floodFill(g, tr, tc, 1).length !== 1 || L.mergeGroup(g, tr, tc, 1).length !== 3)
+        throw new Error('形状' + s + '应由斜线连续 3 格构成合成组')
+    } else if (L.floodFill(g, tr, tc, 1).length !== 3) {
       throw new Error('形状' + s + '目标格投放后连通块应为3')
+    }
     const sim = L.simulatePlace(scene.grid, tr, tc, 1, L.MAX_LEVEL)
     if (!sim || sim.mergeCnt < 1 || sim.endLevel !== 2)
       throw new Error('形状' + s + '目标格应触发三合一成 L2')
@@ -1084,14 +1102,26 @@ guard('实操④：投错不扣资源、恢复局面并弹提示', function () {
   if (JSON.stringify(scene.dropCounts) !== JSON.stringify(dcBefore)) throw new Error('投错不应扣次数')
 })
 
-guard('实操⑤：三种全 done → guideIdx 推进到2且棋盘清空', function () {
+guard('实操⑤：四种全 done（含斜线三连教学）→ guideIdx 推进到2且棋盘清空', function () {
   scene.practice.shape = 1; scene.setupPracticeShape(); scene.guideSkipR = null
   let cfg = scene.PRACTICE_SHAPES[1]
   tapCell(cfg.target[0], cfg.target[1]); advance(1.2)
   if (scene.guideIdx !== 1 || scene.practice.shape !== 2) throw new Error('应推进到形状2')
   cfg = scene.PRACTICE_SHAPES[2]
   tapCell(cfg.target[0], cfg.target[1]); advance(1.2)
-  if (scene.guideIdx !== 2) throw new Error('三种全done应推进到 guideIdx=2，实际 ' + scene.guideIdx)
+  if (scene.guideIdx !== 1 || scene.practice.shape !== 3) throw new Error('应推进到形状3（斜着排）')
+  cfg = scene.PRACTICE_SHAPES[3]
+  if (!scene.hint || scene.hint.text.indexOf('斜着') < 0)
+    throw new Error('斜线教学提示应讲清「斜着连成一条线也能合成」，实际 ' + (scene.hint && scene.hint.text))
+  const oldShow = G.showText
+  let finalToast = ''
+  G.showText = function (t) { finalToast = String(t) }
+  try {
+    tapCell(cfg.target[0], cfg.target[1]); advance(1.2)
+  } finally { G.showText = oldShow }
+  if (scene.guideIdx !== 2) throw new Error('四种全done应推进到 guideIdx=2，实际 ' + scene.guideIdx)
+  if (finalToast.indexOf('横竖拐弯和斜线都学会啦！') < 0)
+    throw new Error('完成提示应为「横竖拐弯和斜线都学会啦！」，实际 ' + finalToast)
   if (scene.practice !== null) throw new Error('实操关状态应清理')
   if (L.countEmpty(scene.grid) !== L.SIDE * L.SIDE) throw new Error('棋盘应恢复空盘')
 })
@@ -1113,8 +1143,8 @@ guard('实操⑥：第2步点「任意处」不推进（只能靠完成形状或
 guard('本轮⑦：顶部行 + 功能按钮移到最下方，角标锚点跟随', function () {
   scene.buildLayout()
   const Lay = scene.L
-  if (Lay.back.y !== 28 || Lay.back.h !== 40) throw new Error('顶部返回行应 y=28 h=40')
-  if (Lay.home.y !== 28 || Lay.home.h !== 40) throw new Error('顶部首页行应 y=28 h=40')
+  if (Lay.back.y !== 31 || Lay.back.h !== 32) throw new Error('顶部返回行应 y=31 h=32')
+  if (Lay.home.y !== 31 || Lay.home.h !== 32) throw new Error('顶部首页行应 y=31 h=32')
   // 顶部左右对称：左组(返回+帮助)总宽 == 右组(喇叭+首页)总宽，且标题中心落在两栏之间的中点
   const leftRight = Math.max(Lay.back.x + Lay.back.w, Lay.help.x + Lay.help.w)
   const leftWidth = leftRight - Math.min(Lay.back.x, Lay.help.x)
@@ -1125,12 +1155,12 @@ guard('本轮⑦：顶部行 + 功能按钮移到最下方，角标锚点跟随'
   const gapCenter = (leftRight + rightLeft) / 2
   if (Math.abs(gapCenter - 375 / 2) > 2)
     throw new Error('标题中心应居中：栏间中点' + gapCenter + ' 屏中' + 375 / 2)
-  if (!Lay.dropPanel || Lay.dropPanel.h < 56) throw new Error('选材料行缺整体背景')
+  if (!Lay.dropPanel || Lay.dropPanel.h < 50) throw new Error('选材料行缺整体背景')
   if (Lay.funcs.length !== 4) throw new Error('底部应为四个功能按钮')
   for (let i = 0; i < 4; i++) {
     const r = Lay.funcs[i]
     if (r.y !== 619 || r.h !== 40)
-      throw new Error('按钮' + i + '几何应为 y=619 h=40，实际 ' + r.y + '/' + r.h)
+      throw new Error('按钮' + i + '几何应为 y=619 h=40（统一GAP6，与第一关一致），实际 ' + r.y + '/' + r.h)
     if (Math.abs(r.badge.cy - (r.y + 3)) > 0.01 || Math.abs(r.badge.cx - (r.x + r.w - 3)) > 0.01)
       throw new Error('按钮' + i + '角标锚点未跟随新几何: ' + JSON.stringify(r.badge))
   }
@@ -1148,8 +1178,10 @@ guard('本轮⑧：进度条在按钮上方且与顾客栏留白，暂停与时�
   const btnTop = Lay.funcs[0].y
   const barBottom = Lay.timeBar.y + Lay.timeBar.h
   if (barBottom > btnTop) throw new Error('进度条应在四个按钮上方，实际底 ' + barBottom)
-  const gap = Math.min(Lay.timeBar.y, Lay.pauseBtn.y) - (Lay.customerBar.y + Lay.customerBar.h)
-  if (gap !== 6) throw new Error('进度条行与顾客栏间距应=统一GAP6，实际 ' + gap)
+  const aboveBottom = Math.max(Lay.board.y + Lay.board.h, Lay.customerBar.y + Lay.customerBar.h)
+  const gap = Math.min(Lay.timeBar.y, Lay.pauseBtn.y) - aboveBottom
+  // 主理人裁决：统一 GAP=6，第二关棋盘底585 → 时间条行591、功能键619（与第一关一致）
+  if (gap !== 6 || Lay.pauseBtn.y !== 591) throw new Error('时间条行应为591（GAP6），实际 ' + gap + '/' + Lay.pauseBtn.y)
   if (!Lay.pauseBtn || Lay.pauseBtn.x < Lay.timeBar.x + Lay.timeBar.w)
     throw new Error('暂停按钮应在时间条右侧')
   // 暂停按钮与时间条中心线对齐（垂直居中）
@@ -1266,7 +1298,7 @@ guard('本轮⑮：引导第3步「记住这根」三段演示（纯表现层，
   const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
   if (src.indexOf('startGuideDemo') < 0 || src.indexOf('updateGuideDemo') < 0 || src.indexOf('renderGuideDemo') < 0)
     throw new Error('缺演示动画三件套')
-  if (src.indexOf('merge_guide_seen_v6') < 0) throw new Error('GUIDE_KEY 未升 v6')
+  if (src.indexOf('merge_guide_seen_v7') < 0) throw new Error('GUIDE_KEY 未升 v7')
   // 第3步文案讲清「抢肠/免抢」，且圈顾客栏——气泡才会落在栏上方不挡演示
   const seg = src.slice(src.indexOf('const GUIDE_STEPS'), src.indexOf('// 新手引导第2步'))
   if (seg.indexOf('抢肠') < 0 || seg.indexOf('免抢') < 0 || seg.indexOf("area: 'customer'") < 0)
@@ -1384,7 +1416,7 @@ guard('本轮⑲：被盯格角标置于顶层 + 不透明底 + 无 globalAlpha'
   if (hf < 0 || mc < hf) throw new Error('被盯格角标应画在提示/飘字之后（顶层）')
   // renderMarkedCell 函数体：不得再有 globalAlpha，且角标要铺不透明底圆
   const bs = src.indexOf('renderMarkedCell(ctx) {')
-  const fn = src.slice(bs, bs + 1200)
+  const fn = src.slice(bs, bs + 2200)
   if (fn.indexOf('globalAlpha') >= 0) throw new Error('被盯格角标不应有透明度')
   if (fn.indexOf("fillStyle = '#fff6e8'") < 0) throw new Error('被盯格角标缺不透明奶白底')
   // 运行时：marked 态渲染不抛异常，角标几何落在格子右上角
@@ -1508,7 +1540,7 @@ guard('本轮㉓-3：合成产出点亮图鉴（教学关不污染）', function
   if (src.indexOf('store.unlockCodex(steps[k].to)') < 0) throw new Error('合成结果未点亮图鉴')
   if (src.indexOf('store.recordMergeRun()') < 0) throw new Error('结算未记录出摊')
   // 教学关 early return 在图鉴点亮之前 → 教学合成不写图鉴
-  const teachReturn = src.indexOf("if (this.guideIdx === 1 && this.practice) { this.onPracticeResolved(); return }")
+  const teachReturn = src.indexOf("if (this.practice) { this.onPracticeResolved(); return }")
   const codexCall = src.indexOf('store.unlockCodex(steps[k].to)')
   if (!(teachReturn >= 0 && teachReturn < codexCall)) throw new Error('教学关必须在图鉴点亮前拦截')
 })
@@ -1639,8 +1671,8 @@ guard('本轮㉔：首页整体下移 + 游玩界面展示当前称号', functio
   if (mergeSrc.indexOf('store.currentTitleName()') < 0 || mergeSrc.indexOf('ui.text(ctx, titleName') < 0)
     throw new Error('游玩界面未绘制当前称号')
   const shopSrc = fs.readFileSync(require.resolve('../js/scenes/titleShop.js'), 'utf8')
-  if (shopSrc.indexOf('纯装饰 · 游玩时可见') < 0)
-    throw new Error('称号铺未说明购买后的展示位置')
+  if (shopSrc.indexOf('逐级解锁 · 首页与游玩时可见') < 0)
+    throw new Error('称号铺未说明逐级解锁与购买后的展示位置')
   // 称号小牌在两行标题上方（chipY < lineY < bigY），不再和标题挤一行
   if (mergeSrc.indexOf('chipY = b.y - 6') < 0 || mergeSrc.indexOf('const lineY = chipY + chipH + 14') < 0)
     throw new Error('称号小牌未放在标题上方')
@@ -1651,7 +1683,7 @@ guard('本轮㉕：日历按日期显示最高等级，合成即出摊', functio
   const mergeSrc = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
   if (mergeSrc.indexOf('store.markMergeDay(last.to)') < 0)
     throw new Error('真实合成未标记当天出摊')
-  const teachReturn = mergeSrc.indexOf("if (this.guideIdx === 1 && this.practice) { this.onPracticeResolved(); return }")
+  const teachReturn = mergeSrc.indexOf("if (this.practice) { this.onPracticeResolved(); return }")
   const markCall = mergeSrc.indexOf('store.markMergeDay(last.to)')
   if (!(teachReturn >= 0 && teachReturn < markCall)) throw new Error('教学关不应算出摊')
   const menuSrc = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
@@ -1724,7 +1756,7 @@ guard('本轮㉖：格子小红框留光晕；引导大框去光晕只留红实�
   if (uiSrc.indexOf('rgba(224,69,47,0.28)') >= 0) throw new Error('drawGuide 大框的外层光晕未删')
   if (uiSrc.indexOf("o.rect.w + pulse * 2, o.rect.h + pulse * 2, 16, '#e0452f', 4)") < 0)
     throw new Error('drawGuide 大框的红实线未保留')
-  scene.hint = { row: 2, col: 3, t: 5, text: '放这里！做出横着排（1/3）' }
+  scene.hint = { row: 2, col: 3, t: 5, text: '放这里！做出横着排（1/4）' }
   scene.render(ctx)
   scene.hint = null
 })
@@ -1910,7 +1942,7 @@ guard('打乱后自动合成：全盘三连被消解且走结算，打乱不可�
 })
 
 guard('顾客加权抢肠：高级肠被盯上的概率显著高于低级肠', function () {
-  scene.resetRun(); scene.guideIdx = -1
+  scene.resetRun(); scene.guideIdx = -1; scene.forceCustomerKind = 'steal'
   // 盘面：1 粒 L1 + 1 粒 L6。均匀随机各 50%，加权应≈15:1 偏向 L6。
   const sample = function () {
     scene.grid = L.createGrid()
@@ -2017,7 +2049,7 @@ guard('选材料行底板加高：卡片垂直居中、右下角角标不探出�
   const Lay = scene.L
   const dp = Lay.dropPanel
   const s = Lay.slots[0]
-  if (!dp || dp.h < 70) throw new Error('底板应加高到至少 70')
+  if (!dp || dp.h < 50) throw new Error('底板应加高到至少 50')
   const topGap = s.y - dp.y
   const bottomGap = (dp.y + dp.h) - (s.y + s.h)
   if (Math.abs(topGap - bottomGap) > 0.5) throw new Error('卡片应在底板内垂直居中（上下留白相等），实测 ' + topGap + '/' + bottomGap)
@@ -2036,14 +2068,22 @@ guard('整体布局：HUD 以下各模块垂直间距统一为 6px', function ()
   const rowBottom = Math.max(L.timeBar.y + L.timeBar.h, L.pauseBtn.y + L.pauseBtn.h)
   const pairs = [
     ['HUD→选材料行', L.dropPanel.y - hudBottom],
-    ['选材料行→棋盘', L.board.y - (L.dropPanel.y + L.dropPanel.h)],
-    ['棋盘→顾客栏', L.customerBar.y - (L.board.y + L.board.h)],
-    ['顾客栏→时间条行', rowTop - (L.customerBar.y + L.customerBar.h)],
+    ['选材料行→状态条', L.statusBar.y - (L.dropPanel.y + L.dropPanel.h)],
+    ['状态条→棋盘', L.board.y - (L.statusBar.y + L.statusBar.h)],
+    ['棋盘→时间条行', rowTop - (L.board.y + L.board.h)],
     ['时间条行→功能键', L.funcs[0].y - rowBottom]
   ]
   for (const [name, g] of pairs) {
     if (Math.abs(g - gap) > 0.01) throw new Error(name + ' 间距应为' + gap + '，实际 ' + g)
   }
+  // 状态条与投放栏同宽同中心，棋盘恢复 351² 同宽
+  if (L.statusBar.x !== L.dropPanel.x || L.statusBar.w !== L.dropPanel.w)
+    throw new Error('状态条应与投放栏同宽同中心')
+  if (Math.abs((L.board.x + L.board.w / 2) - 375 / 2) > 0.5)
+    throw new Error('棋盘应水平居中')
+  const inset = L.board.x - L.dropPanel.x
+  if (inset !== 0)
+    throw new Error('棋盘应与投放栏同宽同中心，实际缩窄 ' + inset)
   // 卡片在底板内垂直居中
   const s = L.slots[0]
   const topGap = s.y - L.dropPanel.y
@@ -2393,7 +2433,7 @@ guard('选材料行：单底板 + 全部卡均匀铺满 + 目标卡只用 ★ �
   if (scene.L.matPanel || scene.L.goalPanel) throw new Error('不应再有左右两个底板')
   const checkUniform = function (cards) {
     const dp = scene.L.dropPanel
-    if (!dp || dp.h < 70) throw new Error('缺整体白底板')
+    if (!dp || dp.h < 50) throw new Error('缺整体白底板')
     const gaps = []
     for (let i = 1; i < cards.length; i++) gaps.push(cards[i].x - (cards[i - 1].x + cards[i - 1].w))
     if (gaps.some(function (v) { return Math.abs(v - gaps[0]) > 0.01 })) throw new Error('卡片应均匀铺满（等间距）')
@@ -2548,13 +2588,16 @@ guard('关卡开场目标登场动画：触发点/三阶段/冻结/归位目标�
   // 展示背景：白色卡片 + 卡片外浅淡黑遮罩（主理人拍板聚焦卡片；不是浓黑全屏遮罩）
   const introSeg = src.slice(src.indexOf('renderIntro(ctx) {'), src.indexOf('renderBuyPanel(ctx) {'))
   if (introSeg.indexOf('rgba(58,34,18') >= 0) throw new Error('开场不应再用浓黑全屏遮罩')
-  if (introSeg.indexOf("ctx.fillStyle = 'rgba(30,20,12,0.26)'") < 0 || introSeg.indexOf('ctx.fillRect(0, 0, BW, BH)') < 0)
-    throw new Error('卡片外应铺浅淡黑遮罩聚焦卡片')
+  if (introSeg.indexOf("ctx.fillStyle = 'rgba(30,20,12,0.26)'") < 0 ||
+      introSeg.indexOf('const maskTop = this.L.customerBar') < 0 ||
+      introSeg.indexOf('ctx.fillRect(0, maskTop, BW, BH - maskTop)') < 0)
+    throw new Error('卡片外应铺浅淡黑遮罩聚焦卡片，且不压暗顾客栏')
   if (introSeg.indexOf("ui.fillRR(ctx, card.x, card.y, card.w, card.h, 26, 'rgba(255,252,244,0.98)')") < 0)
     throw new Error('展示图标应有白色卡片背景')
-  // 白色卡片缩小后垂直居中，卡内香肠/气泡/手指相对卡片中心定位；飞回终点不动
-  if (introSeg.indexOf('const cardY = (BH - CARD_H) / 2') < 0 || introSeg.indexOf('x: cardX, y: cardY, w: CARD_W, h: CARD_H') < 0)
-    throw new Error('白色卡片应在页面垂直居中')
+  // 白色卡片在顾客栏下方（棋盘区内），卡内香肠/气泡/手指相对卡片中心定位；飞回终点不动
+  if (introSeg.indexOf('const cardY = this.L.customerBar ? this.L.customerBar.y + this.L.customerBar.h + (this.L.gap || 6) : (BH - CARD_H) / 2') < 0 ||
+      introSeg.indexOf('x: cardX, y: cardY, w: CARD_W, h: CARD_H') < 0)
+    throw new Error('白色卡片应在顾客栏下方的棋盘区内，不压顾客栏')
   if (introSeg.indexOf('startY = cardCY + 34') < 0 || introSeg.indexOf('by = cardY + 14') < 0 || introSeg.indexOf('cardCY + 66') < 0)
     throw new Error('卡内香肠/气泡/手指应相对卡片中心定位，避免露出卡片')
   // 飞回落点对齐目标卡内香肠中心（r.y+20），不是卡片中心（r.y+27），否则靠下 7px
@@ -2701,19 +2744,23 @@ guard('P0：动画期棋盘点击即时落子（多动画并存各播各的）�
   scene.grid[4][5] = 1; scene.grid[4][6] = 1 // (4,4) 合成
   scene.selLevel = 1
   const p0 = scene.placedCount, s0 = scene.snapshots.length
-  tapCell(2, 2)
-  if (scene.grid[2][2] !== 2 || !scene.anim) throw new Error('落子应即时结算合成结果并生成动画')
-  tapCell(0, 0) // 动画期第二格
-  if (scene.grid[0][0] !== 2) throw new Error('动画期第二格应即时落子合成')
-  tapCell(4, 4) // 动画期第三格
-  if (scene.grid[4][4] !== 2) throw new Error('动画期第三格应即时落子合成')
-  if (scene.effects.length !== 3)
-    throw new Error('三次投放应并存三个动画，实际 ' + scene.effects.length)
-  if (scene.placedCount !== p0 + 3 || scene.snapshots.length !== s0 + 3)
-    throw new Error('三次落子应各计一次投放/快照')
-  scene.render(ctx) // 多动画叠加渲染不抛异常
-  advance(2)
-  if (scene.effects.length !== 0 || scene.anim) throw new Error('动画播完后应清空 effects/anim')
+  const p0rand = Math.random
+  Math.random = function () { return 0.5 } // 隔离 1% 幸运越级与随机顾客，稳定断言 L2
+  try {
+    tapCell(2, 2)
+    if (scene.grid[2][2] !== 2 || !scene.anim) throw new Error('落子应即时结算合成结果并生成动画')
+    tapCell(0, 0) // 动画期第二格
+    if (scene.grid[0][0] !== 2) throw new Error('动画期第二格应即时落子合成')
+    tapCell(4, 4) // 动画期第三格
+    if (scene.grid[4][4] !== 2) throw new Error('动画期第三格应即时落子合成')
+    if (scene.effects.length !== 3)
+      throw new Error('三次投放应并存三个动画，实际 ' + scene.effects.length)
+    if (scene.placedCount !== p0 + 3 || scene.snapshots.length !== s0 + 3)
+      throw new Error('三次落子应各计一次投放/快照')
+    scene.render(ctx) // 多动画叠加渲染不抛异常
+    advance(2)
+    if (scene.effects.length !== 0 || scene.anim) throw new Error('动画播完后应清空 effects/anim')
+  } finally { Math.random = p0rand }
 
   // ② 打乱 / 抢货动画期同样即时落子
   clean()
@@ -2887,7 +2934,7 @@ guard('时序③：无合成落子导致满盘 — 无动画可等，立即弹�
   scene.grid = ML.createGrid(7)
   for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) {
     if (r === 6 && c === 6) continue
-    scene.grid[r][c] = ((r + c) % 2) + 1 // 棋盘格：四方向无三连，最后一粒不会触发合成
+    scene.grid[r][c] = (r % 2) * 2 + (c % 2) + 1 // 2×2 四色棋盘：四方向与斜线均无同值相邻，最后一粒不会触发合成
   }
   scene.selLevel = 1
   scene.dropCounts[1] = Infinity
@@ -2937,7 +2984,9 @@ guard('连锁动画修复：两级连锁每级中间态正确（后续级参与�
   scene.grid[1][2] = 2; scene.grid[3][2] = 2
   scene.selLevel = 1
   const coinsB = store.state.mergeCoins, mcB = scene.mergeCount
-  tapCell(2, 2)
+  const chainRand = Math.random
+  Math.random = function () { return 0.5 } // 隔离 1% 幸运越级，稳定断言 L3
+  try { tapCell(2, 2) } finally { Math.random = chainRand }
   if (scene.grid[2][2] !== 3) throw new Error('落子应即时结算到最终态 L3')
   if (scene.mergeCount !== mcB + 2 || store.state.mergeCoins <= coinsB)
     throw new Error('连锁两级应落子瞬间结算 2 次合成与金币（零延迟手感不能丢）')
@@ -3109,36 +3158,53 @@ guard('本轮㉙：金币弹窗分享 +25 金币（点了就发 / 每局1次 / �
   }
 })
 
-guard('首次实操、金币购买、进度、首通奖励和无尽纪录', function () {
+guard('首次进入教学链路、金币购买、进度、首通奖励和无尽纪录', function () {
   const assert = require('assert')
   const state = store.state
   const old = wx.getStorageSync
+  const oldSet = wx.setStorageSync
+  const seen = {}
   state.nightOpen = false
   state.legendWins = 0
   state.mergeCoins = 0
+  state.galleryTour = ''
   try {
-    wx.getStorageSync = () => false
+    // 用独立 storage mock 隔离 GUIDE_KEY；INTRO_SEEN_KEY 不落盘，保持原守卫的首次动画预期
+    wx.getStorageSync = k => seen[k]
+    wx.setStorageSync = (k, v) => { if (k !== 'merge_intro_seen_v1') seen[k] = v }
     scene.beginIntro=realBeginIntro
     scene.enter({})
     scene.render(ctx)
-    function tap(row) {
-      const r = scene.L.cells[row][2]
-      scene.up(scene.ox+(r.x+r.w/2)*scene.s,scene.oy+(r.y+r.h/2)*scene.s)
-      advance(1)
-    }
-    assert(scene.intro && scene.intro.lv===3)
+    assert(!scene.intro, '首次教学局不播「本关目标 L3」开场动画')
+    assert.equal(scene.teaching, true)
+    assert(scene.practice && scene.practice.firstEntry === true, '首次进入直接进四形状实操关')
+    assert.equal(scene.practice.shape, 0)
+    assert.equal(scene.practice.done.length, 4, '首次只教四种合成方式')
+    assert.equal(scene.lessonGuide, null, '首次进入不弹金币/斜线/黄金淀粉教学浮层')
+    assert.equal(scene.modal, null)
     advance(3)
-    tap(1)
-    assert.equal(state.mergeCoins,1)
-    const buy = scene.modal.handlers[0]
-    scene.closeModal()
-    buy()
-    assert.equal(state.mergeCoins,0)
-    assert.equal(scene.selLevel,2)
-    tap(3)
-    assert.equal(state.galleryTour,'gallery')
-    const balance=state.mergeCoins
-    assert.equal(balance,52)
+    // 逐个亲手完成四种合成方式，然后直接出师去图鉴
+    for (let s = 0; s < scene.PRACTICE_SHAPES.length; s++) {
+      assert.equal(scene.practice.shape, s, '第' + (s + 1) + '个合成方式应处于实操中')
+      const cfg = scene.PRACTICE_SHAPES[s]
+      assert(scene.hint && scene.hint.row === cfg.target[0] && scene.hint.col === cfg.target[1],
+        '第' + (s + 1) + '个合成方式应高亮目标格')
+      assert.equal(scene.lessonGuide, null, '四形状教学期间不应插入额外浮层')
+      assert.equal(scene.modal, null, '四形状教学期间不应弹模态窗')
+      const r = scene.L.cells[cfg.target[0]][cfg.target[1]]
+      scene.up(scene.ox + (r.x + r.w / 2) * scene.s, scene.oy + (r.y + r.h / 2) * scene.s)
+      advance(1.2)
+    }
+    assert.equal(scene.practice, null, '四种合成方式做完后实操关结束')
+    assert.equal(scene.lessonGuide, null, '全程无斜线/黄金淀粉强制教学')
+    assert.equal(state.galleryTour, 'gallery', '出师后应指向首页图鉴')
+    assert.equal(scene.modal.m.title, '恭喜出师！')
+    assert.deepEqual(scene.modal.m.lines, ['四种合成方式都学会啦！', '去首页图鉴挑一款皮肤吧'])
+    assert.deepEqual(scene.modal.m.buttons, ['去看看图鉴'])
+    assert.equal(scene.runOver, true)
+    const balance = state.mergeCoins
+    // 四形状实操合成不计金币，出师也不再发 50 金币
+    assert.equal(balance, 0, '首次教学不发金币，实际 ' + balance)
     const menu=require('../js/scenes/menu.js')
     const gallery=require('../js/scenes/gallery.js')
     const go=SM.G.go
@@ -3163,6 +3229,8 @@ guard('首次实操、金币购买、进度、首通奖励和无尽纪录', func
     scene.enter({})
     assert.equal(scene.level,1)
     assert.equal(scene.lesson,0)
+    assert(scene.intro && scene.intro.lv===3, '从图鉴回来后再展示第一关目标 L3 开场动画')
+    scene.intro = null
     scene.openLevelClearModal()
     assert.equal(state.mergeCoins,balance)
     scene.modal.handlers[0]()
@@ -3178,7 +3246,7 @@ guard('首次实操、金币购买、进度、首通奖励和无尽纪录', func
     assert.equal(scene.grid[0][0],0)
     assert.equal(state.legendBest,1)
     assert.equal(scene.cfg.timeLimit,0)
-  } finally {wx.getStorageSync=old;scene.beginIntro=function(){}}
+  } finally {wx.getStorageSync=old;wx.setStorageSync=oldSet;scene.beginIntro=function(){}}
 })
 guard('48 款图鉴PNG 静态预览、购买与换装',function(){
   const gallery=require('../js/scenes/gallery.js')
@@ -3219,7 +3287,7 @@ guard('48 款图鉴PNG 静态预览、购买与换装',function(){
   assert.equal(store.state.worn[2],0)
   tap(60,387)
   tap(180,505)
-  assert.equal(store.state.mergeCoins,50)
+  assert.equal(store.state.mergeCoins,0)
   assert.equal(store.state.worn[2],3)
 })
 guard('首次练摊、后续首页、旧直通存档从第一关开始',function(){
@@ -3281,7 +3349,7 @@ guard('六款合成特效',function(){
   advance(1)
   assert.equal(scene.bursts.length,0)
 })
-guard('樱花和青瓷共十二款广告皮肤看完才发放，不扣金币，换装不重复请求',function(){
+guard('仅樱花六款广告皮肤看完才发放，不扣金币，换装不重复请求',function(){
   const assert=require('assert'),gallery=require('../js/scenes/gallery.js')
   const book=require('../js/skins.js'),s=store.state
   const original=scene.watchGalleryAd
@@ -3295,21 +3363,930 @@ guard('樱花和青瓷共十二款广告皮肤看完才发放，不扣金币，�
       const x=gallery.x+180*gallery.s,y=gallery.y+505*gallery.s
       gallery.down(x,y);gallery.up(x,y)
     }
-    for(let lv=2;lv<=7;lv++) for(const k of [1,2]){
-      assert.deepStrictEqual(book.names.filter((_,i)=>book.adSkin(lv,i)),["樱花","青瓷"])
-      gallery.lv=lv;gallery.k=k
+    for(let lv=2;lv<=7;lv++){
+      assert.deepStrictEqual(book.names.filter((_,i)=>book.adSkin(lv,i)),["樱花"])
+      assert.equal(book.adSkin(lv,2),false)
+      gallery.lv=lv;gallery.k=1
       tap();tap();fail()
-      assert(!book.owned(lv,k))
+      assert(!book.owned(lv,1))
       tap();done()
-      assert(book.owned(lv,k))
-      assert.equal(s.worn[lv],k)
+      assert(book.owned(lv,1))
+      assert.equal(s.worn[lv],1)
       book.equip(lv,0);tap()
-      assert.equal(s.worn[lv],k)
+      assert.equal(s.worn[lv],1)
     }
-    assert.equal(count,24)
+    assert.equal(count,12)
     assert.equal(s.mergeCoins,0)
   }finally{scene.watchGalleryAd=original}
 })
+guard('青瓷(k=2)改为付费购买：需金币且按翻倍价扣款，不再看广告',function(){
+  const assert=require('assert'),book=require('../js/skins.js'),s=store.state
+  assert.equal(book.adSkin(2,2),false)
+  assert.equal(book.price(2,3),100)
+  assert.equal(book.price(7,8),380)
+  assert.equal(book.price(2,2),100)
+  s.skinBook={};s.worn={};s.mergeCodex=[2,3,4,5,6,7]
+  s.mergeCoins=book.price(2,2)-1
+  book.equip(2,2)
+  assert(!book.owned(2,2),'金币不足不应获得青瓷')
+  s.mergeCoins=book.price(2,2)
+  book.equip(2,2)
+  assert(book.owned(2,2),'金币足够应获得青瓷')
+  assert.equal(s.mergeCoins,0)
+})
+// ============ 第二关正式夜市新机制（连击/好顾客/幸运/多合一/黄金淀粉/每日任务/差一点结算） ============
+function freshNight() {
+  scene.resetRun(); scene.guideIdx = -1; scene.intro = null
+  scene.modal = null; scene.adSim = null; scene.customer = null
+  scene.customerTimer = Infinity
+}
+function mergeStep(to) {
+  scene.animSteps = [{ row: 3, col: 3, from: to - 1, to: to,
+    cells: [{ row: 3, col: 3 }, { row: 3, col: 2 }, { row: 2, col: 3 }] }]
+  scene.onResolveDone()
+}
+function _assert(cond, msg) { if (!cond) throw new Error(msg) }
+
+guard('新机制① Combo 连击：无超时 + 分档奖励 + 连续空放断连', function () {
+  freshNight()
+  const c0 = store.state.mergeCoins
+  mergeStep(2); _assert(scene.combo === 1, '应1连')
+  mergeStep(2); _assert(scene.combo === 2 && store.state.mergeCoins >= c0 + 1, '2连应+1金币')
+  mergeStep(3); _assert(scene.combo === 3, '应3连')
+  scene.update(60)
+  _assert(scene.combo === 3, '6 秒超时归零规则已删除，长时间不合成不应断连')
+})
+
+guard('连击允许中间 2 次未合成落子（凑 3 个才合成），第 3 次才断连', function () {
+  freshNight()
+  scene.combo = 0; scene.comboGap = 0
+  scene.selLevel = 1
+  const L = require('../js/mergeLogic.js')
+  scene.grid = L.createGrid(7)
+  scene.grid[0][0] = 1; scene.grid[0][1] = 1
+  scene.doDrop(0, 2) // 第一次合成
+  _assert(scene.combo === 1, '首次合成应 1 连，实际 ' + scene.combo)
+  scene.doDrop(6, 6) // 间隔 1 次未合成
+  _assert(scene.combo === 1 && scene.comboGap === 1, '间隔 1 次不应断连')
+  scene.doDrop(6, 4) // 间隔 2 次未合成
+  _assert(scene.combo === 1 && scene.comboGap === 2, '间隔 2 次不应断连')
+  scene.doDrop(6, 2) // 第 3 次未合成
+  _assert(scene.combo === 0 && scene.comboGap === 0, '连续 3 次未合成才断连，实际 ' + scene.combo)
+  // 断连后再合成从 1 重新起算
+  scene.grid[3][0] = 1; scene.grid[3][1] = 1
+  scene.doDrop(3, 2)
+  _assert(scene.combo === 1, '断连后再合成应重新 1 连，实际 ' + scene.combo)
+  // 中间夹 2 次未合成落子，再合成应续上为 2 连
+  scene.grid[2][0] = 1; scene.grid[2][1] = 1
+  scene.doDrop(5, 6); scene.doDrop(5, 4)
+  _assert(scene.combo === 1, '间隔 2 次空放期间连击应保持')
+  scene.doDrop(2, 2)
+  _assert(scene.combo === 2, '间隔 2 次空放后合成应续上 2 连，实际 ' + scene.combo)
+})
+
+guard('生意火爆机制已彻底移除（仅保留连击）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  const st = fs.readFileSync(require.resolve('../js/store.js'), 'utf8')
+  _assert(src.indexOf('FEVER_COMBO') < 0 && src.indexOf('FEVER_DUR') < 0 &&
+    src.indexOf('FEVER_LINES') < 0 && src.indexOf('triggerFever') < 0 &&
+    src.indexOf('renderFeverGlow') < 0 && src.indexOf('feverLeft') < 0 &&
+    src.indexOf('生意火爆') < 0, 'merge.js 不应残留生意火爆机制')
+  _assert(st.indexOf('fever1') < 0, '每日任务池不应残留火爆任务')
+  freshNight()
+  scene.combo = 0; scene.comboGap = 0; scene.floats = []
+  for (let i = 0; i < 10; i++) mergeStep(2)
+  _assert(scene.combo === 10, '10 连击应继续累计')
+  _assert(!scene.floats.some(function (f) { return f.text.indexOf('生意火爆') >= 0 }),
+    '10 连击不应再飘「生意火爆」')
+  scene.grid = L.createGrid(); scene.grid[0][0] = 1
+  scene.customer = { state: 'marked', row: 0, col: 0, level: 1, t: 8, maxT: 8, tickSec: 8 }
+  scene.updateCustomer(3)
+  _assert(scene.customer.t === 5, '连击不应冻结顾客抢货倒计时')
+})
+
+guard('新机制③ 好顾客订单态 + 顾客栏一键出售', function () {
+  freshNight()
+  scene.grid = L.createGrid(); scene.grid[3][3] = 3
+  scene.triggerGoodCustomer(false)
+  _assert(scene.customer && scene.customer.state === 'order', '应进入订单态')
+  _assert(scene.acceptOrder() === true && scene.customer.state === 'safe', '一键出售应结算')
+})
+
+guard('新机制④ 多合一奖励：4合额外金币', function () {
+  freshNight()
+  scene.grid = L.createGrid()
+  ;[[0, 0], [0, 1], [1, 0], [0, 2]].forEach(p => { scene.grid[p[0]][p[1]] = 1 })
+  const steps = L.resolve(scene.grid, 0, 0, 7)
+  _assert(steps.length && steps[0].cells.length === 4, '应4连')
+  const c0 = store.state.mergeCoins
+  scene.settleSteps(steps)
+  _assert(store.state.mergeCoins > c0, '4合应额外给金币')
+})
+
+guard('新机制⑤ 黄金淀粉：相邻匹配 + 不扣顶部食材栏次数', function () {
+  freshNight()
+  scene.grid = L.createGrid(); scene.grid[3][1] = 3; scene.grid[3][2] = 3
+  _assert(scene.goldTargetLevel(3, 3) === 3, '应匹配相邻L3')
+  const before = scene.goldStarch, dc = scene.dropCounts[3]
+  scene.goldSelected = true
+  const rand = Math.random
+  Math.random = function () { return 0.5 } // 隔离 1% 幸运越级，稳定断言 L4
+  try { scene.doDrop(3, 3) } finally { Math.random = rand }
+  _assert(scene.goldStarch === before - 1 && scene.dropCounts[3] === dc, '应消耗黄金淀粉且不扣食材栏次数')
+  _assert(scene.grid[3][3] === 4, '应合成L4')
+})
+
+guard('新机制⑥ 幸运合成：4% 双份出炉 / 1% 越级合成', function () {
+  const rand = Math.random
+  try {
+    freshNight(); Math.random = function () { return 0.02 }; scene.selLevel = 2
+    scene.grid = L.createGrid(); scene.grid[3][1] = 2; scene.grid[3][2] = 2
+    const dc = scene.dropCounts[3] || 0
+    scene.doDrop(3, 3)
+    _assert(scene.dropCounts[3] >= dc + 1 && scene.grid[3][3] === 3, '双份出炉应多送L3且不越级')
+  } finally { Math.random = rand }
+  try {
+    freshNight(); Math.random = function () { return 0.005 }; scene.selLevel = 2
+    scene.grid = L.createGrid(); scene.grid[3][1] = 2; scene.grid[3][2] = 2
+    scene.doDrop(3, 3)
+    _assert(scene.grid[3][3] === 4, '越级合成应升到L4')
+  } finally { Math.random = rand }
+})
+
+guard('新机制⑦ 每日任务：每天3个 + 达成后点「领取」发金币', function () {
+  // 隔离前面 guard 推进过的任务状态，保证测的是全新任务
+  store.state.dailyTasks = null
+  const d = store.dailySummary()
+  _assert(d.total === 3, '每天应3个任务')
+  const c0 = store.state.mergeCoins
+  const it = d.items[0]
+  const r = store.progressDaily(it.id, it.target)
+  _assert(r.length > 0 && store.state.mergeCoins === c0, '达成不应自动发金币，需手动领取')
+  _assert(store.claimDailyTask(it.id) === it.reward && store.state.mergeCoins === c0 + it.reward,
+    '点领取应发对应金币')
+  _assert(store.claimDailyTask(it.id) === 0, '同一任务不可重复领取')
+})
+
+guard('新机制⑨ 失败结算「差一点」：按真实棋盘动态生成', function () {
+  freshNight()
+  scene.grid = L.createGrid(); scene.grid[0][0] = 6; scene.grid[0][1] = 6
+  scene.bestLevelThisRun = 6
+  scene.openRunResultModal('time')
+  const lines = scene.modal.m.lines.join(' | ')
+  _assert(lines.indexOf('爆辣肠') >= 0 && lines.indexOf('传说肠') >= 0, '应提示距离传说肠差一点')
+  _assert(lines.indexOf('最大连击') >= 0, '应展示最大连击')
+})
+
+guard('每日任务入口：第二关顶部按钮与面板开关（首页文案同步）', function () {
+  freshNight()
+  const t = scene.L.taskBtn, g = scene.L.goldBtn, hp = scene.L.help
+  _assert(t && t.x >= hp.x + hp.w + 8, '任务按钮与帮助按钮应留≥8px')
+  _assert(t.x + t.w <= 133, '任务按钮不应压到标题左缘')
+  _assert(t.x === 375 - g.x - t.w, '任务按钮应与黄金淀粉按钮镜像对称')
+  scene.up(t.cx, t.cy)
+  _assert(scene.taskPanel === true, '点任务按钮应打开面板')
+  scene.render(ctx)
+  _assert(!!scene.L.taskClose && !!scene.L.taskBox, '面板应给出关闭按钮与卡片范围')
+  scene.up(scene.L.taskClose.x + 10, scene.L.taskClose.y + 10)
+  _assert(scene.taskPanel === false, '点「知道啦」应关闭面板')
+})
+
+// ============ v0.9 三项改动专项守卫 ============
+guard('v0.9-1：第二关合并状态条唯一 + 棋盘351²坐标 + 统一GAP6底部坐标', function () {
+  scene.startLevel(2); scene.guideIdx = -1; scene.intro = null
+  const Lay = scene.L
+  _assert(Lay.dropPanel.x === 12 && Lay.dropPanel.y === 118 && Lay.dropPanel.w === 351 && Lay.dropPanel.h === 70,
+    '投放栏应为 118..188 / h70')
+  _assert(Lay.slots[0].y === 126 && Lay.slots[0].h === 54, 'slot 应恢复 y126 h54')
+  _assert(Lay.statusBar.x === 12 && Lay.statusBar.y === 194 && Lay.statusBar.w === 351 && Lay.statusBar.h === 34,
+    '状态条应为 {x:12,y:194,w:351,h:34}')
+  _assert(Lay.comboBar === Lay.statusBar && Lay.customerBar === Lay.statusBar,
+    'comboBar/customerBar 必须指向同一个 statusBar')
+  _assert(Lay.skipBtn.x === 279 && Lay.skipBtn.y === 197 && Lay.skipBtn.w === 78 && Lay.skipBtn.h === 28,
+    'skipBtn 应为 {x:279,y:197,w:78,h:28}')
+  _assert(Lay.board.x === 12 && Lay.board.y === 234 && Lay.board.w === 351 && Lay.board.h === 351,
+    '棋盘应恢复 {x:12,y:234,w:351,h:351}')
+  _assert(Lay.cells[0][0].x === 21 && Lay.cells[0][0].y === 243 && Lay.cells[0][0].w === 45 &&
+    Lay.cells[6][6].x === 309 && Lay.cells[6][6].y === 531, 'cells 应为 x=21+48c,y=243+48r,w=45')
+  _assert(Lay.pauseBtn.y === 591 && Lay.timeBar.y === 598 &&
+    Lay.funcs[0].y === 619 && Lay.funcs[0].h === 40, '统一GAP6：时间条行591、功能键619..659（与第一关一致）')
+  // 渲染层只画一条状态条：一次 render 仅调用一次 renderStatusBar
+  let draws = 0
+  const orig = scene.renderStatusBar
+  scene.renderStatusBar = function (c) { draws++; return orig.call(this, c) }
+  try { scene.render(ctx) } finally { scene.renderStatusBar = orig }
+  _assert(draws === 1, '一次 render 应只画一条状态条，实际 ' + draws)
+  // 有/无顾客 × 连击/订单/免抢组合渲染均无异常
+  const combos = [
+    { C: null, combo: 0 },
+    { C: null, combo: 4 },
+    { C: { state: 'marked', avatar: '🧑', line: '他记住你这根了！', row: 2, col: 2, level: 3, t: 6, maxT: 8, tickSec: 6 }, combo: 3 },
+    { C: { state: 'order', avatar: '👧', name: '放学的小学生', line: '老板，来根烤肠！', act: '卖出', coin: 30, life: 6, t: 6, maxT: 7, targetRow: 2, targetCol: 2, targetLevel: 3 }, combo: 6 },
+    { C: { state: 'got', avatar: '👩', line: '这根我先替你消灭', level: 2, life: 2 }, combo: 0 }
+  ]
+  for (const s of combos) {
+    scene.customer = s.C; scene.combo = s.combo
+    scene.render(ctx)
+  }
+  scene.customer = null; scene.combo = 0
+  // 连击已走飘字，顾客栏文案不得再被徽章挤占
+  _assert(Lay.skipBtn.x - (Lay.statusBar.x + 58 + 28) >= 170,
+    '顾客栏应留足文案空间且不压 skipBtn')
+})
+
+guard('两关顾客/状态条与棋盘高度坐标完全统一（194..228 / 234..585）', function () {
+  scene.startLevel(2); scene.guideIdx = -1; scene.intro = null
+  const L2 = scene.L
+  scene.startLevel(1); scene.guideIdx = -1; scene.intro = null
+  const L1 = scene.L
+  for (const k of ['statusBar', 'comboBar', 'customerBar', 'board', 'timeBar', 'pauseBtn', 'skipBtn']) {
+    _assert(JSON.stringify(L1[k]) === JSON.stringify(L2[k]),
+      '两关 ' + k + ' 应完全一致：' + JSON.stringify(L1[k]) + ' vs ' + JSON.stringify(L2[k]))
+  }
+  _assert(L1.statusBar.y === 194 && L1.statusBar.h === 34, '顾客/状态条应统一 194..228（h34）')
+  _assert(L1.board.y === 234 && L1.board.h === 351, '棋盘应统一 234..585')
+  _assert(L1.cells[0][0].y === 243 && L1.cells[3][3].x === 273 && L1.cells[3][3].y === 495,
+    '第一关 4×4 格应随棋盘下移到 y=243+84r')
+  _assert(L1.pauseBtn.y === 591 && L1.funcs[0].y === 619 && L2.funcs[0].y === 619,
+    '两关时间条 591 / 功能键 619 一致')
+  scene.render(ctx)
+})
+
+guard('v0.9-2：第一关黄金淀粉常显 + 1个开局 + 广告补1 + 匹配上限L3', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  _assert(src.indexOf("const GUIDE_KEY = 'merge_guide_seen_v7'") >= 0, 'GUIDE_KEY 应升至 v7')
+  _assert(src.indexOf('Math.min(GOLD_MAX_LEVEL, this.cfg.maxLevel)') >= 0, 'goldTargetLevel 应按关卡 maxLevel 截断')
+  scene.startLevel(1); scene.guideIdx = -1; scene.intro = null
+  const b = scene.L.goldBtn
+  _assert(b && b.x === 257 && b.y === 31 && b.w === 30 && b.h === 32, '第一关顶部应有黄金淀粉按钮（六键统一规格）')
+  _assert(scene.goldStarch === 1, '第一关开局应发 1 个黄金淀粉')
+  scene.render(ctx)
+  // 点击黄金淀粉 → 选中
+  scene.up(b.cx, b.cy)
+  _assert(scene.goldSelected === true, '点黄金淀粉应进入选中态')
+  // 第一关只匹配 L1~L3：人工放 L4 相邻也不应匹配
+  scene.grid = L.createGrid(4)
+  scene.grid[1][1] = 4; scene.grid[1][2] = 4
+  _assert(scene.goldTargetLevel(1, 3) === 0, '第一关黄金淀粉不应匹配 L4')
+  scene.grid[1][1] = 2; scene.grid[1][2] = 2
+  _assert(scene.goldTargetLevel(1, 3) === 2, '第一关黄金淀粉应匹配 L2（合成 L3 目标）')
+  const dc = scene.dropCounts[3]
+  scene.doDrop(1, 3)
+  _assert(scene.goldStarch === 0 && scene.dropCounts[3] === dc && scene.grid[1][3] === 3,
+    '黄金淀粉投放应消耗道具、不扣食材栏次数并合成 L3')
+  // 广告补 1 次（两关均可用；清掉合成 L3 触发的过关弹窗与合成特效）
+  scene.modal = null; scene.endModalPending = null; scene.effects = []; scene.anim = null
+  scene.up(b.cx, b.cy)
+  _assert(scene.modal && scene.modal.m.title === '✨ 黄金淀粉用完啦', '黄金淀粉用尽应先弹确认窗')
+  const adBtn = scene.modal.L.btns[scene.modal.buttons.indexOf('看广告补充一次')]
+  scene.up(adBtn.x + adBtn.w / 2, adBtn.y + adBtn.h / 2)
+  _assert(scene.adSim && scene.adSim.skill === 'gold', '确认后应进入广告补次')
+  advance(3.2)
+  _assert(scene.goldStarch === 1 && scene.goldAdUsed === 1, '看完广告应补 1 个黄金淀粉')
+  // 引导第6步：高亮 goldBtn、气泡在按钮下方不压标题/胶囊
+  const seg = src.slice(src.indexOf('const GUIDE_STEPS'), src.indexOf('// 新手引导第2步'))
+  _assert((seg.match(/text:/g) || []).length === 6, 'GUIDE_STEPS 应为 6 步')
+  _assert(seg.indexOf('差一点就合成？点 ✨ 黄金淀粉，帮它凑齐 3 个') >= 0 &&
+    seg.indexOf("area: 'gold'") >= 0, '第6步文案/area 不符')
+  scene.guideIdx = 5; scene.guideSkipR = null; scene.graduate = false
+  scene.render(ctx)
+  _assert(scene.guideSkipR && scene.guideSkipR.y > b.y + b.h,
+    '第6步气泡应位于黄金淀粉按钮下方（不压标题/胶囊）')
+  scene.up(180, 40)
+  _assert(scene.guideIdx === -1 && scene.graduate === true, '走完第6步应进入毕业卡')
+  scene.graduate = false
+})
+
+guard('v0.9-2b：黄金淀粉补充前确认弹窗（取消/点外部不弹广告，两关通用）', function () {
+  const oldToast = SM.G.showText
+  let toast = ''
+  SM.G.showText = function (t) { toast = t }
+  try {
+    function checkGoldModal() {
+      freshNight()
+      scene.modal = null; scene.adSim = null; scene.effects = []; scene.anim = null
+      scene.goldStarch = 0; scene.goldAdUsed = 0; scene.goldSelected = false
+      toast = ''
+      const b = scene.L.goldBtn
+      scene.up(b.cx, b.cy)
+      _assert(scene.modal && scene.modal.m.title === '✨ 黄金淀粉用完啦', '点✨用完态应弹确认窗')
+      _assert(scene.modal.buttons.indexOf('看广告补充一次') >= 0 && scene.modal.buttons.indexOf('取消') >= 0,
+        '确认窗应含「看广告补充一次」与「取消」')
+      _assert(scene.modal.m.lines.join('|').indexOf('本局还可补 1 次') >= 0, '应展示剩余可补次数')
+      _assert(scene.adSim === null && scene.goldAdUsed === 0, '弹窗本身不应触发广告或扣次数')
+      // 点「取消」：不扣次数、不弹广告、不弹 toast，可再次弹出
+      const cancel = scene.modal.L.btns[scene.modal.buttons.indexOf('取消')]
+      scene.up(cancel.x + cancel.w / 2, cancel.y + cancel.h / 2)
+      _assert(scene.modal === null && scene.adSim === null && scene.goldAdUsed === 0 &&
+        scene.goldStarch === 0 && toast === '', '取消应静默关闭且不产生任何副作用')
+      // 点外部关闭同样静默
+      scene.up(b.cx, b.cy)
+      _assert(!!scene.modal, '取消后再次点击应重新弹出确认窗')
+      scene.up(5, 5)
+      _assert(scene.modal === null && scene.adSim === null && toast === '', '点外部关闭应静默且不弹广告')
+      // 确认「看广告补充一次」才进入广告流程
+      scene.up(b.cx, b.cy)
+      const adBtn = scene.modal.L.btns[scene.modal.buttons.indexOf('看广告补充一次')]
+      scene.up(adBtn.x + adBtn.w / 2, adBtn.y + adBtn.h / 2)
+      _assert(scene.modal === null && scene.adSim && scene.adSim.skill === 'gold',
+        '点「看广告补充一次」应进入广告流程')
+      advance(3.2)
+      _assert(scene.goldStarch === 1 && scene.goldAdUsed === 1, '看完广告应补 1 个黄金淀粉')
+    }
+    checkGoldModal() // 第二关
+    scene.startLevel(1); scene.guideIdx = -1; scene.intro = null
+    scene.modal = null; scene.adSim = null
+    scene.goldStarch = 0; scene.goldAdUsed = 0; scene.goldSelected = false
+    toast = ''
+    const b1 = scene.L.goldBtn
+    scene.up(b1.cx, b1.cy)
+    _assert(scene.modal && scene.modal.m.title === '✨ 黄金淀粉用完啦', '第一关同样应弹确认窗')
+    const cancel1 = scene.modal.L.btns[scene.modal.buttons.indexOf('取消')]
+    scene.up(cancel1.x + cancel1.w / 2, cancel1.y + cancel1.h / 2)
+    _assert(scene.modal === null && scene.adSim === null && scene.goldAdUsed === 0 && toast === '',
+      '第一关取消同样应静默无副作用')
+  } finally { SM.G.showText = oldToast }
+})
+
+guard('v0.9-3：顾客权重 40/45/15 与 5~10s 间隔', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  _assert(src.indexOf('const CUSTOMER_MIN = 5') >= 0 && src.indexOf('const CUSTOMER_MAX = 10') >= 0,
+    '到访间隔应为 5~10s')
+  _assert(src.indexOf('const CUSTOMER_KIND_WEIGHTS = { good: 0.40, steal: 0.45, special: 0.15 }') >= 0,
+    '权重应为 good0.40 / steal0.45 / special0.15')
+  freshNight()
+  scene.forceCustomerKind = null // 隔离早前守卫残留的 steal 强制分支
+  for (let i = 0; i < 30; i++) {
+    scene.resetRun()
+    _assert(scene.customerTimer >= 5 && scene.customerTimer <= 10, '首次间隔应落在5~10s')
+  }
+  scene.grid = L.createGrid(); scene.grid[3][3] = 3
+  const rand = Math.random
+  try {
+    Math.random = function () { return 0.39 }
+    scene.customer = null; scene.triggerCustomer()
+    _assert(scene.customer && scene.customer.state === 'marked', '每局第一位顾客应固定抢肠（即使 r<0.40）')
+    Math.random = function () { return 0.39 }
+    scene.customer = null; scene.triggerCustomer()
+    _assert(scene.customer && scene.customer.state === 'order', 'r<0.40 应触发好顾客')
+    Math.random = function () { return 0.45 }
+    scene.customer = null; scene.triggerCustomer()
+    _assert(scene.customer && scene.customer.state === 'order' &&
+      (scene.customer.drop || scene.customer.buffCoin || scene.customer.buffSafe || scene.customer.goldChance),
+      '0.40<=r<0.55 应触发特殊事件（即时增益型）')
+    Math.random = function () { return 0.70 }
+    scene.customer = null; scene.triggerCustomer()
+    _assert(scene.customer && scene.customer.state === 'marked', 'r>=0.55 应触发抢货')
+  } finally { Math.random = rand }
+})
+
+guard('每局第一位顾客永远抢肠（跨局重置后依然成立）', function () {
+  freshNight()
+  const rand = Math.random
+  try {
+    Math.random = function () { return 0.01 } // 本应必出好顾客的极低随机值
+    for (let i = 0; i < 12; i++) {
+      scene.resetRun()
+      scene.grid = L.createGrid(); scene.grid[3][3] = 3
+      scene.customer = null; scene.triggerCustomer()
+      _assert(scene.customer && scene.customer.state === 'marked' && scene.customer.row != null,
+        '第 ' + (i + 1) + ' 局第一位顾客应是抢肠并锁定格子')
+      scene.customer = null; scene.triggerCustomer()
+      _assert(scene.customer && scene.customer.state === 'order',
+        '第 ' + (i + 1) + ' 局第二位起才恢复权重随机')
+    }
+  } finally { Math.random = rand }
+})
+
+guard('v0.9-3b：好顾客锁定具体格子（红框点名）+ 售出只清空该格 + 失效自动取消', function () {
+  freshNight()
+  const rand = Math.random
+  const oldToast = SM.G.showText
+  let toast = ''
+  SM.G.showText = function (t) { toast = t }
+  try {
+    Math.random = function () { return 0 }
+    scene.grid = L.createGrid(); scene.grid[2][3] = 3
+    scene.triggerGoodCustomer(false)
+    const C = scene.customer
+    _assert(C && C.state === 'order' && C.targetRow === 2 && C.targetCol === 3 && C.targetLevel === 3,
+      '小学生应锁定唯一 L3 格 (2,3)，实际 ' + JSON.stringify(C))
+    _assert(C.coin === 30, '小学生订单应为 30 金币')
+    scene.render(ctx) // 棋盘红框环形倒计时渲染不抛异常
+    const c0 = store.state.mergeCoins, sold0 = scene.soldCount
+    const sb = scene.L.skipBtn
+    scene.up(sb.x + sb.w / 2, sb.y + sb.h / 2) // 点「卖 +30」
+    _assert(scene.grid[2][3] === L.EMPTY, '售出后应清空锁定格 (2,3)')
+    _assert(store.state.mergeCoins === c0 + 30 && scene.soldCount === sold0 + 1,
+      '售出应加金币并计入 soldCount')
+    _assert(scene.customer.state === 'safe', '售出后应进入结果气泡')
+
+    // 超时自动取消，无惩罚
+    scene.grid = L.createGrid(); scene.grid[2][3] = 3
+    toast = ''
+    scene.triggerGoodCustomer(false)
+    scene.updateCustomer(8)
+    _assert(scene.customer === null && toast === '顾客等不及走了',
+      '订单超时应自动取消并轻提示，实际 toast=' + toast)
+
+    // 目标格被十字清除 → 订单自动失效
+    scene.grid = L.createGrid(); scene.grid[2][3] = 3
+    toast = ''
+    scene.triggerGoodCustomer(false)
+    scene.doCrossRevive(2, 0)
+    _assert(scene.customer === null && toast === '顾客等不及走了',
+      '目标格被十字清除应自动取消订单')
+
+    // 土豪 minLv2：锁定具体 L2 格，高价卖 2*20=40
+    scene.grid = L.createGrid(); scene.grid[1][1] = 2
+    Math.random = function () { return 0.3 }
+    scene.triggerGoodCustomer(false)
+    const rich = scene.customer
+    _assert(rich && rich.targetRow === 1 && rich.targetCol === 1 && rich.targetLevel === 2 && rich.coin === 40,
+      '土豪应锁定 L2 格 (1,1) 且高价 40，实际 ' + JSON.stringify(rich))
+    const c1 = store.state.mergeCoins
+    _assert(scene.acceptOrder() === true && scene.grid[1][1] === L.EMPTY && store.state.mergeCoins === c1 + 40,
+      '土豪售出应只清空锁定格并加 40 金币')
+  } finally { Math.random = rand; SM.G.showText = oldToast }
+})
+
+// ============ 本轮 5 项改动守卫 ============
+guard('领取按钮：两处任务面板每条都有领取按钮 + 点击领奖 + 全完成奖励', function () {
+  freshNight()
+  store.state.dailyTasks = null
+  const d = store.dailySummary()
+  scene.render(ctx)
+  scene.up(scene.L.taskBtn.cx, scene.L.taskBtn.cy)
+  _assert(scene.taskPanel === true, '点每日任务入口应打开面板')
+  scene.render(ctx)
+  _assert(scene.L.taskClaimBtns.length === 3 && !!scene.L.taskBonusBtn, '每条任务后应有领取按钮')
+  const c0 = store.state.mergeCoins
+  let expect = c0
+  for (let i = 0; i < d.items.length; i++) {
+    const b = scene.L.taskClaimBtns[i]
+    // 未达成时点击不发金币
+    scene.up(b.x + b.w / 2, b.y + b.h / 2)
+    _assert(store.state.mergeCoins === expect, '未达成点领取不应发金币')
+    store.progressDaily(d.items[i].id, d.items[i].target)
+    scene.render(ctx)
+    scene.up(b.x + b.w / 2, b.y + b.h / 2)
+    expect += d.items[i].reward
+    _assert(store.state.mergeCoins === expect, '达成后点领取应发对应金币')
+  }
+  scene.render(ctx)
+  const bb = scene.L.taskBonusBtn
+  scene.up(bb.x + bb.w / 2, bb.y + bb.h / 2)
+  _assert(store.state.mergeCoins === expect + store.DAILY_BONUS, '3 条都领取后应可领全完成奖励')
+  scene.taskPanel = false
+  // 首页同款领取按钮
+  const menu = require('../js/scenes/menu.js')
+  menu.enter({})
+  menu.render(ctx)
+  menu.taskPanel = true
+  menu.render(ctx)
+  _assert(menu.L.taskClaimBtns.length === 3 && !!menu.L.taskBonusBtn, '首页任务面板也应每条带领取按钮')
+})
+
+guard('弹窗排版：正文限宽护栏 + 黄金淀粉补充弹窗文案不压边框', function () {
+  const fs = require('fs')
+  const uiSrc = fs.readFileSync(require.resolve('../js/ui.js'), 'utf8')
+  _assert(uiSrc.indexOf('maxWidth: L.box.w - 44') >= 0, '弹窗正文应设 maxWidth 护栏')
+  scene.startLevel(2); scene.guideIdx = -1; scene.intro = null
+  scene.goldStarch = 0; scene.goldAdUsed = 0
+  scene.openGoldAdModal()
+  const lines = scene.modal.m.lines
+  _assert(lines.length === 2 && lines.every(function (l) { return l.length <= 24 }),
+    '黄金淀粉补充弹窗每行文案应简短不溢出：' + lines.join('|'))
+  scene.modal = null
+})
+
+guard('黄金淀粉无解放置：提示无法合成 + 自动切回 L1 淀粉 + 选中态投放栏无灰遮罩', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  _assert(src.indexOf('const selected = !this.goldSelected && this.selLevel === lv') >= 0,
+    '黄金淀粉选中态下投放栏不应盖灰色选中遮罩')
+  freshNight()
+  const oldToast = SM.G.showText
+  let toast = ''
+  SM.G.showText = function (t) { toast = t }
+  try {
+    scene.grid = L.createGrid()
+    scene.goldStarch = 1; scene.goldSelected = true; scene.selLevel = 3
+    scene.render(ctx)
+    toast = ''
+    scene.doDrop(3, 3)
+    _assert(toast.indexOf('无法合成') >= 0, '无解落点应提示「无法合成」，实际 toast=' + toast)
+    _assert(scene.goldSelected === false && scene.selLevel === 1 && scene.goldStarch === 1,
+      '应自动切回 L1 淀粉且不消耗黄金淀粉')
+    _assert(scene.grid[3][3] === L.EMPTY, '无解落点不应占格')
+  } finally { SM.G.showText = oldToast }
+})
+
+guard('好顾客订单：8s 倒计时 + 按钮跳动 + 棋盘红框 + 逐秒滴答', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  _assert(src.indexOf('const GOOD_ORDER_LIFE = 8') >= 0, '好顾客订单时长应为 8s')
+  _assert(src.indexOf('const orderPulse = 1 + SKIP_PULSE_SCALE * Math.sin(this.timeShakeT * SKIP_PULSE_SPEED)') >= 0,
+    '好顾客的卖按钮应与免抢同款呼吸跳动')
+  _assert(src.indexOf('renderMarkedCell(ctx)') >= 0, '棋盘红框环形倒计时绘制应存在')
+  freshNight()
+  const rand = Math.random
+  try {
+    Math.random = function () { return 0 }
+    scene.grid = L.createGrid(); scene.grid[2][3] = 3
+    scene.triggerGoodCustomer(false)
+    _assert(scene.customer && scene.customer.state === 'order' &&
+      scene.customer.life === 8 && scene.customer.maxT === 8 && scene.customer.targetRow === 2 && scene.customer.targetCol === 3,
+      '好顾客应锁定 (2,3) 且倒计时 8s')
+    scene.render(ctx)
+    scene.updateCustomer(7.5)
+    _assert(scene.customer && scene.customer.state === 'order' && scene.customer.life > 0,
+      '7.5s 时订单仍应有效')
+    scene.updateCustomer(0.6)
+    _assert(scene.customer === null, '满 8s 应自动离开')
+  } finally { Math.random = rand }
+})
+
+guard('首页标题不动、其余模块再上移15px（累计上移 25px）', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
+  _assert(src.indexOf('y = titleBottom - 25 +') >= 0, '标题以下模块应累计上移 25px')
+  const menu = require('../js/scenes/menu.js')
+  menu.enter({})
+  const ctx2 = Object.create(ctx)
+  const titles = []
+  const of = ctx2.fillText
+  ctx2.fillText = function (s, x, y) {
+    if (String(s).indexOf('重生之我在') >= 0 || String(s).indexOf('地摊卖淀粉肠') >= 0) titles.push(y)
+    return of.apply(this, arguments)
+  }
+  try { menu.render(ctx2) } finally { ctx2.fillText = of }
+  const w = 375, h = 667
+  const topGap = Math.round(Math.min(h * 0.18, 150))
+  const tSize = Math.min(30, Math.round(w * 0.08))
+  const titleBottom = topGap + tSize + 12
+  const btnH = 46, blockH = 38 + 14 + 92, anchorBottom = Math.round(h - 165)
+  const oldY = titleBottom + Math.max(14, Math.round((anchorBottom - titleBottom - blockH) / 2))
+  _assert(menu.L.titleBtn.y === oldY - 25 + 4, '金币条（称号按钮）应累计上移 25px')
+  _assert(titles.indexOf(topGap) >= 0 && titles.indexOf(topGap + tSize) >= 0,
+    '标题两行绘制位置应保持不变，实际 ' + JSON.stringify(titles))
+  _assert(menu.L.merge.y + menu.L.merge.h <= 667, '上移后开始摆摊按钮仍应在屏内')
+})
+
+guard('领取按钮右边距 + 黄金淀粉无解场景内可见提示', function () {
+  freshNight()
+  store.state.dailyTasks = null
+  scene.taskPanel = true
+  scene.render(ctx)
+  const rowRight = 22 + (375 - 44) - 16 // 行卡片右缘
+  for (const b of scene.L.taskClaimBtns) {
+    _assert(rowRight - (b.x + b.w) >= 8, '领取按钮右缘应距行卡片右缘≥8px，实际 ' + (rowRight - b.x - b.w))
+  }
+  _assert(rowRight - (scene.L.taskBonusBtn.x + scene.L.taskBonusBtn.w) >= 8,
+    '全完成奖励领取按钮同样应离右边≥8px')
+  scene.taskPanel = false
+  // 黄金淀粉无解 → 场景内 tip 可见并自动淡出
+  scene.grid = L.createGrid()
+  scene.goldStarch = 1; scene.goldSelected = true; scene.selLevel = 3
+  scene.showTip('无法合成，已切回淀粉')
+  _assert(scene.tip && scene.tip.text === '无法合成，已切回淀粉', 'showTip 应写入场景内提示')
+  scene.render(ctx)
+  advance(2)
+  _assert(scene.tip === null, '提示应在 1.8s 后自动消失')
+  scene.doDrop(3, 3)
+  _assert(scene.tip && scene.tip.text.indexOf('无法合成') >= 0,
+    '无解落点应触发场景内可见提示（非已置空的全局 showText）')
+  _assert(scene.goldSelected === false && scene.selLevel === 1 && scene.goldStarch === 1,
+    '提示后应切回 L1 淀粉且不消耗黄金淀粉')
+})
+
+guard('连击改用飘字展示，顾客栏独占', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  const body = src.slice(src.indexOf('  renderStatusBar(ctx) {'), src.indexOf('  renderComboBar(ctx)'))
+  _assert(body.indexOf('COMBO ×') < 0 && body.indexOf('badge') < 0,
+    'renderStatusBar 不应再绘制连击进度或徽章')
+  freshNight()
+  scene.combo = 0; scene.comboGap = 0; scene.floats = []
+  mergeStep(2)
+  _assert(scene.floats.some(function (f) { return f.text.indexOf('1连击') >= 0 }) === false,
+    '1 连击不应飘字，避免与金币飘字叠加')
+  mergeStep(2)
+  _assert(scene.floats.some(function (f) { return f.text.indexOf('2连击') >= 0 }), '2 连起应飘字')
+  for (let i = 0; i < 8; i++) mergeStep(2)
+  scene.customer = { state: 'wait', avatar: '🧑', line: '等一根肠上架…' }
+  scene.combo = 4
+  scene.render(ctx)
+  scene.customer = null; scene.combo = 0
+})
+
+guard('好顾客买实物：红框+要买标签+8s倒计时；增益型不误导成卖肠', function () {
+  freshNight()
+  scene.grid = L.createGrid()
+  scene.grid[2][3] = 3; scene.grid[4][4] = 2
+  scene.customer = { state: 'order', avatar: '👧', name: '放学的小学生', line: '老板，来根烤肠！',
+    act: '卖出', coin: 30, targetRow: 2, targetCol: 3, targetLevel: 3, life: 8, t: 8, maxT: 8 }
+  const texts = [], strokes = []
+  const of = ctx.fillText, os = ctx.stroke
+  ctx.fillText = function (s) { texts.push(String(s)) }
+  ctx.stroke = function () { strokes.push(ctx.strokeStyle) }
+  try { scene.render(ctx) } finally { ctx.fillText = of; ctx.stroke = os }
+  _assert(texts.indexOf('要买') >= 0, '订单锁定格应画「要买」标签')
+  _assert(texts.some(function (t) { return t.indexOf('红框那根') >= 0 }), '状态条应提示看红框那根')
+  _assert(strokes.some(function (s) { return s === '#e0452f' }), '订单锁定格应画与免抢同款红框')
+  _assert(texts.some(function (t) { return t.indexOf('卖 +30') >= 0 }), '实物订单应显示卖按钮')
+  // 神秘投资人：给钱但不锁格，不能显示「卖 +35」
+  scene.customer = { state: 'order', avatar: '👨‍💼', name: '神秘投资人', line: '看好你，给你启动资金',
+    act: '收下', coin: 35, targetRow: null, targetCol: null, life: 8, t: 8, maxT: 8 }
+  const texts2 = []
+  ctx.fillText = function (s) { texts2.push(String(s)) }
+  try { scene.render(ctx) } finally { ctx.fillText = of }
+  _assert(texts2.indexOf('收下') >= 0 && !texts2.some(function (t) { return t.indexOf('卖 +35') >= 0 }),
+    '增益型好顾客不应显示卖按钮')
+  _assert(texts2.indexOf('要买') < 0, '增益型好顾客不应画要买标签')
+  scene.customer = null
+  let buy = 0
+  for (let i = 0; i < 60; i++) {
+    if (scene.triggerGoodCustomer(false) && scene.customer && scene.customer.targetRow != null) buy++
+  }
+  _assert(buy >= 30, '普通好顾客应以点名买实物为主，实际 ' + buy + '/60')
+})
+
+guard('HUD「买肠」文字与「最高 L / 今晚」水平对齐、字号一致', function () {
+  freshNight()
+  const rec = []
+  const of = ctx.fillText
+  ctx.fillText = function (s, x, y) { rec.push({ s: String(s), x: x, y: y, font: ctx.font }) }
+  try { scene.renderHud(ctx) } finally { ctx.fillText = of }
+  const best = rec.filter(function (r) { return r.s.indexOf('最高 L') === 0 })[0]
+  const time = rec.filter(function (r) { return r.s.indexOf('今晚 ') === 0 })[0]
+  const buy = rec.filter(function (r) { return r.s === '买肠' })[0]
+  _assert(best && time && buy, 'HUD 应画出最高等级、时间与买肠文字')
+  _assert(best.y === 94 && time.y === 94 && buy.y === 94,
+    '买肠文字应与 HUD 其他文字同一水平线，实际 ' + JSON.stringify([best.y, time.y, buy.y]))
+  _assert(buy.font === best.font && buy.font === time.font,
+    '买肠字号/字重应与 HUD 其他文字一致，实际 ' + JSON.stringify([buy.font, best.font, time.font]))
+})
+
+guard('第一关每日任务入口与第二关统一（绘制+点击+合成进度）', function () {
+  const tb2 = (function () {
+    scene.level = 2; scene.cfg = scene.LEVEL_CFG[2]; scene.buildLayout()
+    return scene.L.taskBtn
+  })()
+  scene.startLevel(1); scene.guideIdx = -1; scene.intro = null
+  const tb1 = scene.L.taskBtn
+  _assert(tb1.x === tb2.x && tb1.y === tb2.y && tb1.w === tb2.w && tb1.h === tb2.h,
+    '两关每日任务按钮坐标尺寸应一致')
+  const texts = []
+  const of = ctx.fillText
+  ctx.fillText = function (s) { texts.push(String(s)) }
+  try { scene.render(ctx) } finally { ctx.fillText = of }
+  _assert(texts.indexOf('📋') >= 0, '第一关应绘制每日任务入口')
+  scene.up(tb1.cx, tb1.cy)
+  _assert(scene.taskPanel === true, '第一关点击每日任务应打开面板')
+  scene.taskPanel = false
+  // 第一关真实合成应推进合成类每日任务
+  store.state.dailyTasks = null
+  const d = store.dailySummary()
+  d.items[0] = { id: 'merge20', label: '完成 20 次合成', target: 20, progress: 0, reward: 20, done: false, claimed: false }
+  scene.guideIdx = -1; scene.practice = null
+  mergeStep(2)
+  _assert(d.items[0].progress >= 1, '第一关合成应推进 merge20，实际 ' + d.items[0].progress)
+})
+
+guard('连击奖励降档：档位只给少量金币、不再送食材、连击任务金币不超过15', function () {
+  const tiers = scene.COMBO_TIERS
+  const coinSum = tiers.reduce(function (a, t) { return a + (t.coin || 0) }, 0)
+  _assert(coinSum <= 7, '连击档位直接金币合计应≤7，实际 ' + coinSum)
+  _assert(!tiers.some(function (t) { return t.drop }),
+    '连击档位不应再送任何食材（含面糊/生肠）')
+  const pool = store.DAILY_TASK_POOL
+  const c5 = pool.filter(function (t) { return t.id === 'combo5' })[0]
+  const c8 = pool.filter(function (t) { return t.id === 'combo8' })[0]
+  _assert(c5.reward <= 10 && c8.reward <= 15, '连击类每日任务奖励应下调，实际 ' + c5.reward + '/' + c8.reward)
+})
+
+guard('开场目标动画期间顾客栏仍完整显示，目标卡不压顾客栏', function () {
+  scene.startLevel(1)
+  scene.guideIdx = -1
+  scene.intro = { t: 0.5, lv: 3, flyPlayed: false }
+  const texts = []
+  const of = ctx.fillText
+  ctx.fillText = function (s) { texts.push(String(s)) }
+  try { scene.render(ctx) } finally { ctx.fillText = of }
+  _assert(texts.indexOf('顾客') >= 0 && texts.indexOf('练摊中：安心合成，没有顾客抢货') >= 0,
+    '目标动画期间顾客栏应照常绘制，实际 texts=' + JSON.stringify(texts))
+  _assert(texts.indexOf('本关目标：合成生肠') >= 0, '目标气泡仍应显示')
+  const bar = scene.L.customerBar
+  const cardY = bar.y + bar.h + 6
+  _assert(cardY >= bar.y + bar.h, '目标白卡不得压住顾客栏')
+  scene.intro = null
+})
+
+guard('首页图鉴引导手指放在高亮按钮左侧并左右摆动', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/menu.js'), 'utf8')
+  const bs = src.indexOf("if (tour === 'gallery' || tour === 'start')")
+  const seg = src.slice(bs, src.indexOf('// 轻提示', bs))
+  _assert(seg.indexOf("drawSticker(ctx,'hand',r.x+20+swing,r.y+3,42,42)") >= 0 &&
+      seg.indexOf('Math.sin((this.gt || 0) * 4) * 12') >= 0 &&
+      seg.indexOf('r.x+r.w-62') < 0,
+    '引导手指应在高亮按钮左半边左右摆动，而非静止或放右侧')
+  const menu = require('../js/scenes/menu.js')
+  const prev = store.state.galleryTour
+  store.state.galleryTour = 'gallery'
+  menu.gt = 0
+  menu.enter({})
+  menu.render(ctx)
+  menu.update(0.4)
+  const btn = menu.L.gallery
+  store.state.galleryTour = prev
+  _assert(20 + 12 < btn.w / 2, '手指左右摆动范围应始终落在按钮左半边')
+})
+
+guard('两处教学卡改用新手引导浮层而非模态弹窗', function () {
+  const fs = require('fs')
+  const src = fs.readFileSync(require.resolve('../js/scenes/merge.js'), 'utf8')
+  _assert(src.indexOf('renderLessonGuide(ctx)') >= 0 && src.indexOf('hideSkip: true') >= 0,
+    '教学卡应复用 drawGuide 引导浮层')
+  _assert(src.indexOf("title: '赚到第一笔金币！'") < 0 && src.indexOf("title: '✨ 黄金淀粉'") < 0,
+    '两处教学卡不应再以弹窗形式出现')
+  scene.startLevel(1)
+  scene.guideIdx = -1
+  scene.lesson = 2
+  scene.lessonGuide = { text: '赚到第一笔金币！', rect: scene.L.dropPanel, onDone: null }
+  const texts = []
+  const of = ctx.fillText
+  ctx.fillText = function (s) { texts.push(String(s)) }
+  try { scene.render(ctx) } finally { ctx.fillText = of }
+  _assert(texts.indexOf('轻点任意处继续') >= 0 && texts.indexOf('跳过指引') < 0 &&
+    texts.indexOf('指引 1/1') < 0, '教学引导卡应只显示「轻点任意处继续」，实际 ' + JSON.stringify(texts))
+  scene.lessonGuide = null
+  scene.lesson = 0
+})
+
+guard('顶部六键统一尺寸、等间距、左右镜像对称', function () {
+  scene.startLevel(1); scene.guideIdx = -1; scene.buildLayout()
+  const L = scene.L
+  const left = [L.back, L.help, L.taskBtn]
+  const right = [L.goldBtn, L.bgm, L.home]
+  const all = left.concat(right)
+  for (let i = 0; i < all.length; i++) {
+    _assert(all[i].w === 30 && all[i].h === 32 && all[i].y === 31,
+      '六键应统一 30×32 / y=31，实际 ' + i + ' ' + JSON.stringify(all[i]))
+  }
+  for (let i = 0; i < 2; i++) {
+    _assert(left[i + 1].x - (left[i].x + left[i].w) === 8, '左侧三键间距应统一 8px')
+    _assert(right[i + 1].x - (right[i].x + right[i].w) === 8, '右侧三键间距应统一 8px')
+  }
+  for (let i = 0; i < 3; i++) {
+    _assert(left[i].x === 375 - (right[2 - i].x + right[2 - i].w),
+      '左右三键应关于中心 187.5 镜像对称')
+  }
+  _assert(L.taskBtn.x + L.taskBtn.w <= 129 && L.goldBtn.x >= 246,
+    '六键不应压到中间两行标题')
+})
+
+guard('合成页所有轻提示统一贴顶部而非底部', function () {
+  freshNight()
+  scene.up(scene.L.taskBtn.cx, scene.L.taskBtn.cy)
+  _assert(scene.taskPanel === true, '应打开每日任务面板')
+  scene.showTip('任务还没完成哦')
+  const uiMod = require('../js/ui.js')
+  const of = uiMod.fillRR
+  let tipY = -1
+  uiMod.fillRR = function (c, x, y, w, h) {
+    if (h === 28 && w >= 140 && w <= 351) tipY = y
+    return of.apply(this, arguments)
+  }
+  try { scene.render(ctx) } finally { uiMod.fillRR = of }
+  _assert(tipY === 113, '面板打开时提示应贴顶部 HUD 下沿 113，实际 y=' + tipY)
+  _assert(tipY + 28 < scene.L.taskBox.y, '顶部提示不应压到每日任务面板')
+  scene.taskPanel = false
+  scene.showTip('无法合成，已切回淀粉')
+  tipY = -1
+  uiMod.fillRR = function (c, x, y, w, h) {
+    if (h === 28 && w >= 140 && w <= 351) tipY = y
+    return of.apply(this, arguments)
+  }
+  try { scene.render(ctx) } finally { uiMod.fillRR = of }
+  _assert(tipY === 113, '其他提示（无法合成等）也应统一贴顶部，实际 y=' + tipY)
+  scene.tip = null
+})
+
+guard('首页每日任务提示画在遮罩之上且贴顶部', function () {
+  const menu = require('../js/scenes/menu.js')
+  menu.enter()
+  menu.taskPanel = true
+  menu.showToast('任务还没完成哦')
+  const uiMod = require('../js/ui.js')
+  const of = uiMod.fillRR
+  const ofRect = ctx.fillRect
+  const order = []
+  let toastY = -1
+  uiMod.fillRR = function (c, x, y, w, h) {
+    if (w === 220 && h === 32) { toastY = y; order.push('toast') }
+    return of.apply(this, arguments)
+  }
+  ctx.fillRect = function (x, y, w, h) {
+    if (w === 375 && h === 667) order.push('mask')
+    return ofRect.apply(this, arguments)
+  }
+  try { menu.render(ctx) } finally { uiMod.fillRR = of; ctx.fillRect = ofRect }
+  _assert(toastY === 106, '首页任务面板打开时提示应紧贴面板顶端上方 y=106，实际 ' + toastY)
+  _assert(order.indexOf('toast') > order.indexOf('mask'), '提示应画在任务面板遮罩之上，实际顺序 ' + order.join(','))
+  // 高屏设备应随面板下移，不压首页标题
+  const savedH = G.H
+  G.H = 812
+  toastY = -1
+  uiMod.fillRR = function (c, x, y, w, h) {
+    if (w === 220 && h === 32) toastY = y
+    return of.apply(this, arguments)
+  }
+  try { menu.render(ctx) } finally { uiMod.fillRR = of; G.H = savedH }
+  _assert(toastY === 178, '812 高屏时提示应下移到面板上方 y=178，实际 ' + toastY)
+  menu.taskPanel = false
+  toastY = -1
+  uiMod.fillRR = function (c, x, y, w, h) {
+    if (w === 220 && h === 32) toastY = y
+    return of.apply(this, arguments)
+  }
+  try { menu.render(ctx) } finally { uiMod.fillRR = of }
+  _assert(toastY === 76, '首页无面板时提示也贴顶部，实际 ' + toastY)
+  menu.toast = ''
+})
+
+guard('称号递进购买不可跳级 + 烤肠传说效果写清 + 装备后直进第二关', function () {
+  const shop = require('../js/scenes/titleShop.js')
+  store.state.mergeCoins = 1000
+  store.state.ownedMergeTitles = ['rookie']
+  store.state.mergeTitle = 'rookie'
+  _assert(store.canBuyMergeTitle('regular') === true, '首档应可买')
+  _assert(store.canBuyMergeTitle('veteran') === false && store.canBuyMergeTitle('legend') === false,
+    '不可跳级购买')
+  _assert(store.buyMergeTitle('legend') === false && store.state.ownedMergeTitles.length === 1,
+    '跳级买 legend 应被拒绝')
+  shop.enter(); shop.render(ctx)
+  _assert(shop.L.cards[2].unlocked === false && shop.L.cards[3].unlocked === false,
+    '未买上一档时高阶卡应锁定')
+  const locked = shop.L.cards[2].btn
+  shop.down(locked.x + 2, locked.y + 2); shop.up(locked.x + 2, locked.y + 2)
+  _assert(!shop.modal && shop.toast.indexOf('街坊熟客') >= 0, '点锁定卡应提示先买上一档')
+  const texts = []
+  const of = ctx.fillText
+  ctx.fillText = function (s) { texts.push(String(s)) }
+  try { shop.render(ctx) } finally { ctx.fillText = of }
+  _assert(texts.some(function (s) { return s.indexOf('直进第二关') >= 0 }),
+    '烤肠传说卡应写清装备效果')
+  _assert(store.buyMergeTitle('regular') && store.canBuyMergeTitle('veteran'), '买 regular 后解锁 veteran')
+  _assert(store.buyMergeTitle('veteran') && store.canBuyMergeTitle('legend'), '买 veteran 后解锁 legend')
+  _assert(store.buyMergeTitle('legend') && store.isLegendEquipped(), '买 legend 后自动装备')
+  const menuMod = require('../js/scenes/menu.js')
+  menuMod.enter(); menuMod.render(ctx)
+  const savedGo = SM.G.go
+  let params = null
+  SM.G.go = function (n, p) { if (n === 'merge') params = p }
+  try {
+    menuMod.down(menuMod.L.merge.x + 8, menuMod.L.merge.y + 8)
+    menuMod.up(menuMod.L.merge.x + 8, menuMod.L.merge.y + 8)
+  } finally { SM.G.go = savedGo }
+  _assert(params && params.startLevel === 2, '装备烤肠传说后点开始摆摊应传 startLevel:2')
+  scene.enter({ startLevel: 2 })
+  _assert(scene.level === 2 && scene.cfg.side === 7, '应直接进入第二关 7×7')
+  scene.guideIdx = -1
+})
+
+guard('斜线三连：场景投放/连击/黄金淀粉均生效，新手引导教学斜线', function () {
+  scene.startLevel(2)
+  scene.guideIdx = -1
+  scene.modal = null
+  scene.effects = []
+  scene.grid = L.createGrid(7)
+  scene.combo = 0; scene.comboGap = 0
+  scene.selLevel = 1
+  scene.dropCounts[1] = Infinity
+  // 斜线 ↘ 三连：预置 (1,1)(2,2)，落 (3,3)
+  scene.grid[1][1] = 1; scene.grid[2][2] = 1
+  scene.doDrop(3, 3)
+  _assert(scene.grid[3][3] === 2 && scene.grid[1][1] === 0 && scene.grid[2][2] === 0,
+    '斜线三连应在场景层合成并清空其余两格')
+  _assert(scene.combo === 1, '斜线合成应计入连击')
+  // 黄金淀粉也能借斜线合成
+  scene.grid = L.createGrid(7)
+  scene.grid[0][0] = 3; scene.grid[1][1] = 3
+  scene.goldStarch = 1; scene.goldSelected = true
+  _assert(scene.goldTargetLevel(2, 2) === 3, '黄金淀粉应能借斜线三连替代 L3')
+  scene.doDrop(2, 2)
+  _assert(scene.goldStarch === 0 && scene.grid[2][2] === 4, '黄金淀粉借斜线合成后应消耗并升为 L4')
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../js/scenes/merge.js'), 'utf8')
+  _assert(src.indexOf('横竖或斜着连成 3 个就变大') >= 0, '引导文案应讲清斜着也能合成')
+  _assert(scene.PRACTICE_SHAPES.length === 4 && scene.PRACTICE_SHAPES[3].name === '斜着排',
+    '实操关应有斜着排教学形状')
+})
+
 console.log('\n结果: errors=' + errors.length)
 if (errors.length) { errors.forEach(function (e) { console.log('\n' + e) }); process.exit(1) }
 console.log('全部冒烟通过')

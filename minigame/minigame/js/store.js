@@ -54,15 +54,16 @@ const defaults = () => ({
   mergeRuns: 0,                       // 累计出摊局数（完成一局 +1，重开不算）
   mergeDays: {},                      // 出摊日历：'YYYY-MM-DD' -> { out, runs, best }（无断签惩罚）
   ownedMergeTitles: ['rookie'],       // 已拥有称号 id 列表
-  mergeTitle: 'rookie'                // 当前装备称号 id（纯装饰，不给数值加成）
+  mergeTitle: 'rookie',               // 当前装备称号 id（纯装饰，不给数值加成）
+  dailyTasks: null                    // 每日摆摊任务：{ date, items:[{id,label,target,progress,reward,done}], bonusClaimed }
 })
 
-// 称号表：纯装饰，只改首页/游玩界面展示，不提供任何数值加成（避免冲垮单局平衡）
+// 称号表：逐级递进购买（不可跳级），只改展示与开局入口，不提供任何数值加成（避免冲垮单局平衡）
 const MERGE_TITLES = [
   { id: 'rookie', name: '见习摊主', price: 0, desc: '刚支起摊子，先烤好第一根' },
   { id: 'regular', name: '街坊熟客', price: 30, desc: '有人开始认得你的味道' },
   { id: 'veteran', name: '夜市老手', price: 80, desc: '铁板一响，就知道是你出摊' },
-  { id: 'legend', name: '烤肠传说', price: 200, desc: '整条街都在讲你的故事' }
+  { id: 'legend', name: '烤肠传说', price: 200, desc: '整条街都在讲你的故事', effect: '装备后点「开始摆摊」直进第二关' }
 ]
 
 const state = defaults()
@@ -214,13 +215,135 @@ function recordMergeRun() {
   return rec
 }
 
-// 购买称号：id 合法、未拥有、金币足够 → 扣款 + 入库 + 自动装备；返回 true
+// ============ 每日摆摊任务（每天从任务池随机抽 3 个，达成后手动点「领取」发金币，3 条全领额外 +30） ============
+const DAILY_TASK_POOL = [
+  { id: 'merge20', label: '完成 20 次合成', target: 20, reward: 20 },
+  { id: 'combo5', label: '完成一次 5 连击', target: 1, reward: 10 },
+  { id: 'grill5', label: '合成 5 根烤肠', target: 5, reward: 25 },
+  { id: 'save3', label: '成功护肠 3 次', target: 3, reward: 20 },
+  { id: 'chain', label: '完成一次连锁合成', target: 1, reward: 20 },
+  { id: 'play5min', label: '累计营业 5 分钟', target: 300, reward: 20 },
+  { id: 'swap1', label: '使用一次交换', target: 1, reward: 15 },
+  { id: 'combo8', label: '完成一次 8 连击', target: 1, reward: 15 }
+]
+const DAILY_BONUS = 30
+
+function ensureDailyTasks() {
+  const key = todayKey()
+  const d = state.dailyTasks
+  if (d && d.date === key && Array.isArray(d.items) && d.items.length === 3) {
+    // 兼容旧存档：旧版达成即自动发过金币，直接标为已领，避免重复领取
+    let changed = false
+    for (let i = 0; i < d.items.length; i++) {
+      if (typeof d.items[i].claimed !== 'boolean') {
+        d.items[i].claimed = !!d.items[i].done
+        changed = true
+      }
+    }
+    if (changed) save()
+    return d
+  }
+  // 洗牌抽 3 个不重复任务
+  const pool = DAILY_TASK_POOL.slice()
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0
+    const t = pool[i]; pool[i] = pool[j]; pool[j] = t
+  }
+  state.dailyTasks = {
+    date: key,
+    items: pool.slice(0, 3).map(function (t) {
+      return { id: t.id, label: t.label, target: t.target, progress: 0, reward: t.reward, done: false, claimed: false }
+    }),
+    bonusClaimed: false
+  }
+  save()
+  return state.dailyTasks
+}
+
+// 推进任务进度；达成只置 done，不自动发金币，需玩家在任务面板点「领取」。
+// 返回本次新达成的任务提示数组（供场景弹 toast 引导去领取）
+function progressDaily(id, n) {
+  const d = ensureDailyTasks()
+  const amount = typeof n === 'number' ? n : 1
+  const out = []
+  for (let i = 0; i < d.items.length; i++) {
+    const it = d.items[i]
+    if (it.id !== id || it.done) continue
+    it.progress = Math.min(it.target, (it.progress || 0) + amount)
+    if (it.progress >= it.target) {
+      it.done = true
+      out.push({ label: it.label, reward: it.reward })
+    }
+  }
+  if (out.length) save()
+  return out
+}
+
+// 手动领取单条任务奖励：仅 done && !claimed 可领，返回实发金币数（0=不可领）
+function claimDailyTask(id) {
+  const d = ensureDailyTasks()
+  for (let i = 0; i < d.items.length; i++) {
+    const it = d.items[i]
+    if (it.id === id && it.done && !it.claimed) {
+      it.claimed = true
+      addMergeCoins(it.reward)
+      save()
+      return it.reward
+    }
+  }
+  return 0
+}
+
+// 手动领取全完成额外奖励：3 条都领取后才可领
+function claimDailyBonus() {
+  const d = ensureDailyTasks()
+  if (!d.bonusClaimed && d.items.every(function (it) { return it.claimed })) {
+    d.bonusClaimed = true
+    addMergeCoins(DAILY_BONUS)
+    save()
+    return DAILY_BONUS
+  }
+  return 0
+}
+
+function dailySummary() {
+  const d = ensureDailyTasks()
+  return {
+    done: d.items.filter(function (it) { return it.done }).length,
+    claimed: d.items.filter(function (it) { return it.claimed }).length,
+    total: d.items.length,
+    items: d.items,
+    bonusClaimed: !!d.bonusClaimed,
+    bonusReady: !d.bonusClaimed && d.items.every(function (it) { return it.claimed }),
+    bonus: DAILY_BONUS
+  }
+}
+
+// 称号递进解锁：必须已拥有上一档称号才能买下一档，不可跳级
+function canBuyMergeTitle(id) {
+  const owned = Array.isArray(state.ownedMergeTitles) ? state.ownedMergeTitles : ['rookie']
+  for (let i = 0; i < MERGE_TITLES.length; i++) {
+    if (MERGE_TITLES[i].id !== id) continue
+    if (i === 0) return true
+    return owned.indexOf(MERGE_TITLES[i - 1].id) >= 0
+  }
+  return false
+}
+
+// 是否已装备「烤肠传说」：装备后首页「开始摆摊」直进第二关
+function isLegendEquipped() {
+  return state.mergeTitle === 'legend' &&
+    Array.isArray(state.ownedMergeTitles) && state.ownedMergeTitles.indexOf('legend') >= 0
+}
+
+// 购买称号：id 合法、未拥有、已解锁上一档、金币足够 → 扣款 + 入库 + 自动装备；返回 true
 function buyMergeTitle(id) {
   let def = null
   for (let i = 0; i < MERGE_TITLES.length; i++) if (MERGE_TITLES[i].id === id) { def = MERGE_TITLES[i]; break }
   if (!def) return false
   if (!Array.isArray(state.ownedMergeTitles)) state.ownedMergeTitles = ['rookie']
   if (state.ownedMergeTitles.indexOf(id) >= 0) return false
+  if (!canBuyMergeTitle(id)) return false
   if (!(state.mergeCoins >= def.price)) return false
   state.mergeCoins = Math.round((state.mergeCoins - def.price) * 100) / 100
   state.ownedMergeTitles.push(id)
@@ -1215,7 +1338,9 @@ module.exports = {
   launchScene,
   state, loadSave, save, resetSave,
   addMergeCoins, spendMergeCoins,
-  MERGE_TITLES, unlockCodex, markMergeDay, recordMergeRun, buyMergeTitle, equipMergeTitle, currentTitleName,
+  MERGE_TITLES, unlockCodex, markMergeDay, recordMergeRun, buyMergeTitle, canBuyMergeTitle,
+  isLegendEquipped, equipMergeTitle, currentTitleName,
+  DAILY_TASK_POOL, DAILY_BONUS, ensureDailyTasks, progressDaily, claimDailyTask, claimDailyBonus, dailySummary,
   sausagePrice, pricePatienceFactor, patienceMult,
   zoneWidth, bulletBonus, burnGrace,
   stockCap, specialSpawnRate, marinadeMult,

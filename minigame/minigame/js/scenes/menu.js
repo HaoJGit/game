@@ -89,8 +89,11 @@ const scene = {
     this.press = null
     this.L = null
     this.toast = null // 清掉上次的客服轻提示
+    this.taskPanel = false // 每日任务弹层默认关闭
   },
-  update() {},
+  update(dt) {
+    this.gt = (this.gt || 0) + (dt || 0)
+  },
 
   render(ctx) {
     const G = SM.G
@@ -121,7 +124,8 @@ const scene = {
     const btnH = h < 620 ? 40 : 46
     const blockH = 38 + 14 + 92 // 金币条 + 间距 + 日历卡
     const anchorBottom = Math.round(h - 165) // 固定参考锚点
-    y = titleBottom + Math.max(14, Math.round((anchorBottom - titleBottom - blockH) / 2))
+    // 标题不动，标题以下所有模块（金币条/日历/目标卡/按钮/反馈入口）再整体上移 15px（累计上移 25px）
+    y = titleBottom - 25 + Math.max(14, Math.round((anchorBottom - titleBottom - blockH) / 2))
 
     // 金币 + 当前称号条（点右侧去称号铺）
     y = Math.min(y, h - blockH - GOAL_CARD_H - 2 * btnH - 94)
@@ -178,15 +182,91 @@ const scene = {
       ui.fillRR(ctx,r.x,r.y-48,r.w,38,14,'#fff3df')
       ui.text(ctx,msg,w/2,r.y-29,{size:14,weight:'bold',color:'#6e3924',align:'center',baseline:'middle',maxWidth:r.w-22})
       ensureSticker('hand','img/pointHand.png')
-      drawSticker(ctx,'hand',r.x+r.w-62,r.y+3,42,42)
+      // 图鉴 / 开始摆摊两处引导手指左右来回摆动，提示可点（始终留在按钮左半边，不压文字）
+      const swing = Math.sin((this.gt || 0) * 4) * 12
+      drawSticker(ctx,'hand',r.x+20+swing,r.y+3,42,42)
     }
-    // 轻提示（客服不可用/调用失败时）
-    if (this.toast) {
-      ui.fillRR(ctx, w / 2 - 110, h - 46, 220, 32, 16, 'rgba(74,43,23,0.9)')
-      ui.text(ctx, this.toast, w / 2, h - 30, {
-        size: 12, color: '#fff', align: 'center', baseline: 'middle'
+    if (this.taskPanel) this.renderTaskPanel(ctx, w, h)
+    // 轻提示画在遮罩/面板之上：任务面板打开时贴顶部，不在底部被遮罩压暗
+    this.renderToast(ctx, w, h)
+  },
+
+  renderToast(ctx, w, h) {
+    if (!this.toast) return
+    // 任务面板打开时紧贴面板顶端上方 6px（随面板位置自适应，不再压住首页标题）
+    const panelTop = Math.round((h - 380) / 2)
+    const ty = this.taskPanel ? Math.max(100, panelTop - 38) : 76
+    ui.fillRR(ctx, w / 2 - 110, ty, 220, 32, 16, 'rgba(74,43,23,0.94)')
+    ui.strokeRR(ctx, w / 2 - 110, ty, 220, 32, 16, '#ffd97a', 1.5)
+    ui.text(ctx, this.toast, w / 2, ty + 16, {
+      size: 12, weight: 'bold', color: '#fff', align: 'center', baseline: 'middle', maxWidth: 200
+    })
+  },
+
+  // 每日摆摊任务面板：点出摊日历卡展开，不新增首页独立按钮
+  renderTaskPanel(ctx, w, h) {
+    const sum = store.dailySummary()
+    ctx.save()
+    ctx.fillStyle = 'rgba(74,43,23,0.55)'
+    ctx.fillRect(0, 0, w, h)
+    const cw = w - 44, ch = 380, x = 22, y = Math.round((h - ch) / 2)
+    ui.fillRR(ctx, x, y, cw, ch, 20, '#fffaf0')
+    ui.strokeRR(ctx, x, y, cw, ch, 20, '#7a3f22', 2)
+    ui.text(ctx, '📋 每日任务', w / 2, y + 36, {
+      size: 20, weight: 'bold', color: '#7a3f22', align: 'center', baseline: 'middle'
+    })
+    ui.text(ctx, '完成 ' + sum.done + '/' + sum.total + ' · 达成后点「领取」', w / 2, y + 64, {
+      size: 12, color: '#8a5a2b', align: 'center', baseline: 'middle'
+    })
+    this.L.taskClaimBtns = []
+    for (let i = 0; i < sum.items.length; i++) {
+      const it = sum.items[i]
+      const ry = y + 88 + i * 62
+      ui.fillRR(ctx, x + 16, ry, cw - 32, 54, 12, it.claimed ? 'rgba(47,179,122,0.16)' : 'rgba(122,63,34,0.07)')
+      ui.strokeRR(ctx, x + 16, ry, cw - 32, 54, 12, it.claimed ? '#2fb37a' : 'rgba(122,63,34,0.22)', 1)
+      ui.text(ctx, (it.done ? '✅ ' : '▫️ ') + it.label, x + 28, ry + 18, {
+        size: 13, weight: 'bold', color: it.claimed ? '#2f7a4a' : '#4a3520',
+        align: 'left', baseline: 'middle', maxWidth: cw - 186
       })
+      ui.text(ctx, '+' + it.reward + '金币', x + cw - 94, ry + 18, {
+        size: 11, weight: 'bold', color: '#b5672f', align: 'right', baseline: 'middle'
+      })
+      const tx = x + 28, ty = ry + 39, tw = cw - 159
+      ui.fillRR(ctx, tx, ty, tw, 8, 4, 'rgba(122,63,34,0.16)')
+      if (it.progress > 0) ui.fillRR(ctx, tx, ty, Math.max(4, tw * Math.min(1, it.progress / it.target)), 8, 4, it.done ? '#2fb37a' : '#ff9a4d')
+      ui.text(ctx, Math.min(it.progress, it.target) + '/' + it.target, x + cw - 94, ty + 4, {
+        size: 11, color: '#8a5a2b', align: 'right', baseline: 'middle'
+      })
+      // 每条任务右侧「领取」按钮：与「知道啦」同款立体胖按钮，暖奶油底避免撞绿色卡片
+      const cb = { x: x + cw - 84, y: ry + 6, w: 58, h: 26, id: it.id }
+      this.L.taskClaimBtns.push(cb)
+      const ready = it.done && !it.claimed
+      fatBtn(ctx, cb.x, cb.y, cb.w, cb.h,
+        ready ? '#ff9a4d' : (it.claimed ? '#f3e4cd' : '#e6d9c8'),
+        ready ? '#c9601f' : (it.claimed ? '#c9a67c' : '#b9a79a'),
+        it.claimed ? '已领' : '领取', 12, {
+          border: ready ? '#c9601f' : 'rgba(122,63,34,0.28)',
+          color: ready ? '#fff' : (it.claimed ? '#7a3f22' : '#8a7563')
+        })
     }
+    const by = y + 88 + sum.items.length * 62 + 6
+    ui.fillRR(ctx, x + 16, by, cw - 32, 36, 10, sum.bonusClaimed ? 'rgba(47,179,122,0.16)' : (sum.bonusReady ? 'rgba(255,210,74,0.4)' : 'rgba(255,210,74,0.20)'))
+    ui.text(ctx, sum.bonusClaimed ? '🎁 全完成奖励已领取'
+      : (sum.bonusReady ? '🎁 全部完成，可领额外奖励' : '🎁 3 条都领取后额外 +' + sum.bonus + ' 金币'),
+      x + 28, by + 18, { size: 12, weight: 'bold', color: '#7a3f22', align: 'left', baseline: 'middle', maxWidth: cw - 135 })
+    const bb = { x: x + cw - 84, y: by + 2, w: 58, h: 26 }
+    this.L.taskBonusBtn = bb
+    fatBtn(ctx, bb.x, bb.y, bb.w, bb.h,
+      sum.bonusReady ? '#ff9a4d' : (sum.bonusClaimed ? '#f3e4cd' : '#e6d9c8'),
+      sum.bonusReady ? '#c9601f' : (sum.bonusClaimed ? '#c9a67c' : '#b9a79a'),
+      sum.bonusClaimed ? '已领' : '领取', 12, {
+        border: sum.bonusReady ? '#c9601f' : 'rgba(122,63,34,0.28)',
+        color: sum.bonusReady ? '#fff' : (sum.bonusClaimed ? '#7a3f22' : '#8a7563')
+      })
+    const btn = fatBtn(ctx, w / 2 - 60, by + 44, 120, 40, '#ff9a4d', '#c9601f', '知道啦', 15)
+    this.L.taskClose = btn
+    this.L.taskBox = { x: x, y: y, w: cw, h: ch }
+    ctx.restore()
   },
 
   // 目标进度卡：读本地图鉴 mergeCodex 的历史最高等级，L1~L7 香肠贴纸达成亮色、未达成灰显。
@@ -239,8 +319,9 @@ const scene = {
     ui.fillRR(ctx, pad, y, cw, ch, 14, WARM.card)
     ui.strokeRR(ctx, pad, y, cw, ch, 14, WARM.cardLine, 1.5)
     ui.text(ctx, '出摊日历', pad + 12, y + 17, { size: 13, weight: 'bold', color: WARM.brown, align: 'left', baseline: 'middle' })
-    ui.text(ctx, '累计 ' + (store.state.mergeRuns || 0) + ' 局', pad + cw - 12, y + 17, {
-      size: 12, color: WARM.brown, align: 'right', baseline: 'middle'
+    const sum = store.dailySummary()
+    ui.text(ctx, '📋 每日任务 ' + sum.done + '/' + sum.total + ' ›', pad + cw - 12, y + 17, {
+      size: 12, weight: 'bold', color: '#b5672f', align: 'right', baseline: 'middle'
     })
 
     const days = store.state.mergeDays || {}
@@ -282,6 +363,34 @@ const scene = {
     if (!start || !this.L) return
     if (Math.abs(x - start.x) > 30 || Math.abs(y - start.y) > 30) return
 
+    if (this.taskPanel) {
+      for (let i = 0; i < (this.L.taskClaimBtns || []).length; i++) {
+        const cb = this.L.taskClaimBtns[i]
+        if (!ui.hit(cb, x, y)) continue
+        const got = store.claimDailyTask(cb.id)
+        if (got > 0) { audio.play('perfect'); this.showToast('领取成功 +' + got + '金币') }
+        else this.showToast('任务还没完成哦')
+        return
+      }
+      if (ui.hit(this.L.taskBonusBtn, x, y)) {
+        const bonus = store.claimDailyBonus()
+        if (bonus > 0) { audio.play('perfect'); this.showToast('全完成奖励 +' + bonus + '金币') }
+        else this.showToast('3 条任务都领取后才能拿哦')
+        return
+      }
+      if (ui.hit(this.L.taskClose, x, y) || !ui.hit(this.L.taskBox, x, y)) this.taskPanel = false
+      return
+    }
+    // 点出摊日历卡展开今日任务
+    for (let i = 0; i < (this.L.cards || []).length; i++) {
+      const c = this.L.cards[i]
+      if (c.type === 'calendar' && ui.hit(c.rect, x, y)) {
+        store.dailySummary()
+        this.taskPanel = true
+        return
+      }
+    }
+
     const tour = store.state.galleryTour
     if (tour === 'gallery' && !ui.hit(this.L.gallery,x,y)) return
     if (tour === 'start') {
@@ -290,7 +399,11 @@ const scene = {
       store.save()
     }
     if (ui.hit(this.L.gallery, x, y)) { SM.G.go('gallery'); return }
-    if (ui.hit(this.L.merge, x, y)) { SM.G.go('merge'); return }
+    if (ui.hit(this.L.merge, x, y)) {
+      // 装备「烤肠传说」后，「开始摆摊」直接进入第二关（正式夜市）
+      SM.G.go('merge', store.isLegendEquipped() ? { startLevel: 2 } : {})
+      return
+    }
     if (ui.hit(this.L.titleBtn, x, y)) { SM.G.go('titleShop'); return }
     if (ui.hit(this.L.service, x, y)) { this.openFeedback(); return }
   },

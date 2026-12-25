@@ -105,11 +105,15 @@ function ensureBgmScene(scene) {
   }
 }
 
-// 切换场景：必须 stop 掉其它 BGM，真机上 pause 不保证旧曲真正退出
+// 切换场景：必须彻底移除其它 BGM。真机上 stop() 不保证旧曲真正退出
+// （实例还留在 bgmCtxs 里，onShow/resume 时可能被再次 play 造成两条同时响），
+// 所以这里 stop + destroy + 从表中删除，下次切回来会重建一个全新实例。
 function stopOtherBgm(scene) {
   Object.keys(bgmCtxs).forEach(function (k) {
     if (k === scene || !bgmCtxs[k]) return
     try { bgmCtxs[k].stop() } catch (e) { /* 忽略 */ }
+    try { if (bgmCtxs[k].destroy) bgmCtxs[k].destroy() } catch (e) { /* 忽略 */ }
+    bgmCtxs[k] = null
   })
 }
 
@@ -117,8 +121,9 @@ function setBgmScene(scene) {
   if (!BGM_SRC[scene]) scene = 'grill'
   const prev = bgmScene
   bgmScene = scene
-  // leave 和 enter 可能连续调用同一场景；已在播就别二次重启
-  if (prev === scene && bgmPlaying) {
+  // leave 和 enter 可能连续调用同一场景；确实还在播就别二次重启
+  // 注意实例若已被广告/onError 销毁（bgmCtxs[scene] 为 null），必须重建，不能跳过
+  if (prev === scene && bgmPlaying && bgmCtxs[scene]) {
     applyBgmVolume(scene)
     return
   }
@@ -156,7 +161,10 @@ function pauseBgm() {
 
 function resumeBgm() {
   try {
-    const a = bgmCtxs[bgmScene]
+    // 广告/切后台回来时，其它 BGM 可能还活着 → 先彻底停掉，保证同一时刻只有一条在播
+    stopOtherBgm(bgmScene)
+    let a = bgmCtxs[bgmScene]
+    if (!a) a = ensureBgmScene(bgmScene) // 实例被广告/onError 销毁过则重建
     if (a) {
       applyBgmVolume(bgmScene)
       a.play()

@@ -7,6 +7,7 @@
 // 因此第一关 3×3、第二关 7×7 共用同一套规则，7×7 行为与改造前完全一致。
 const SIDE = 7
 const EMPTY = 0
+const WILD = 99 // 万能食材「黄金淀粉」：可代替任意普通等级参与合成（场景层限制 L1~L5）
 
 // 等级表：索引 0 占位，1..7 为真实等级。后续扩展 L8-L10 只需在此追加，并把 maxLevel 参数传入。
 // color 为缺图时的兜底配色；img 为美术贴纸相对路径。
@@ -82,8 +83,45 @@ function floodFill(grid, row, col, level) {
   return comp
 }
 
+// 斜线连续段：经过落点、沿 ↘/↖ 或 ↙/↗ 方向连续同级 >=3 的格子（只认斜线直线连续，
+// 不借斜角把两个原本分开的正交块粘成一大片）。两条对角线各自独立判定，都 >=3 则取并集。
+function diagLines(grid, row, col, level) {
+  const n = grid.length
+  if (!inBounds(row, col, grid) || grid[row][col] !== level) return []
+  const result = []
+  const seen = new Uint8Array(n * n)
+  const dirs = [[1, 1], [1, -1]]
+  for (let d = 0; d < dirs.length; d++) {
+    const dr = dirs[d][0], dc = dirs[d][1]
+    const line = [{ row: row, col: col }]
+    for (let s = -1; s <= 1; s += 2) {
+      let r = row + s * dr, c = col + s * dc
+      while (inBounds(r, c, grid) && grid[r][c] === level) {
+        line.push({ row: r, col: c })
+        r += s * dr
+        c += s * dc
+      }
+    }
+    if (line.length >= 3) {
+      for (let i = 0; i < line.length; i++) {
+        const idx = line[i].row * n + line[i].col
+        if (!seen[idx]) { seen[idx] = 1; result.push(line[i]) }
+      }
+    }
+  }
+  return result
+}
+
+// 合成组判定：原四方向 flood fill 优先，规则完全不变；
+// 仅当四方向连通块 <3 时，额外认「经过落点的斜线方向连续 >=3」这一条新机会。
+function mergeGroup(grid, row, col, level) {
+  const comp = floodFill(grid, row, col, level)
+  if (comp.length >= 3) return comp
+  return diagLines(grid, row, col, level)
+}
+
 // 连锁结算（GDD resolve 的迭代等价实现）：
-// 从落点出发，连通块 >=3 则清空其余格、落点升一级，继续以落点检查新等级，直到不能合成或到达 maxLevel。
+// 从落点出发，合成组 >=3 则清空其余格、落点升一级，继续以落点检查新等级，直到不能合成或到达 maxLevel。
 // onStep(step) 逐级回调，供场景播动画/音效；step = { row, col, from, to, cells }。
 // 返回 steps 数组。
 function resolve(grid, row, col, maxLevel, onStep) {
@@ -94,7 +132,7 @@ function resolve(grid, row, col, maxLevel, onStep) {
   while (guard++ <= cap) {
     const lv = grid[r][c]
     if (lv === EMPTY || lv >= cap) break
-    const comp = floodFill(grid, r, c, lv)
+    const comp = mergeGroup(grid, r, c, lv)
     if (comp.length < 3) break
     for (let i = 0; i < comp.length; i++) {
       const cell = comp[i]
@@ -219,7 +257,7 @@ function shuffleGrid(grid, selectedLevel, maxLevel, attempts) {
   return pool[(Math.random() * pool.length) | 0]
 }
 
-// 全盘消解：反复扫描整盘，对每个「四方向连通同级>=3」的块从其落点做 resolve，
+// 全盘消解：反复扫描整盘，对每个「四方向连通同级>=3 或斜线连续>=3」的块从其落点做 resolve，
 // 直到全盘再无可合成块。用于打乱后自动合并（打乱是全盘重排，不存在单一投放落点）。
 // 每完成一级合成回调 onStep(step)，供上层收集动画帧。返回本轮全部 steps（按发生顺序）。
 function resolveAll(grid, maxLevel, onStep) {
@@ -231,12 +269,12 @@ function resolveAll(grid, maxLevel, onStep) {
   const maxRounds = n * n * cap
   while (guard++ < maxRounds) {
     let start = null
-    // 找一个可合成的落点（该格非空、未满级、连通块>=3）
+    // 找一个可合成的落点（该格非空、未满级、合成组>=3）
     for (let r = 0; r < n && !start; r++) {
       for (let c = 0; c < n && !start; c++) {
         const lv = grid[r][c]
         if (lv === EMPTY || lv >= cap) continue
-        if (floodFill(grid, r, c, lv).length >= 3) start = { row: r, col: c }
+        if (mergeGroup(grid, r, c, lv).length >= 3) start = { row: r, col: c }
       }
     }
     if (!start) break
@@ -258,7 +296,7 @@ function hasAnyMergeMove(grid, levels, maxLevel) {
 module.exports = {
   SIDE, EMPTY, LEVELS, MAX_LEVEL,
   createGrid, cloneGrid, inBounds, countEmpty,
-  floodFill, resolve, resolveAll, place, simulatePlace,
+  floodFill, diagLines, mergeGroup, resolve, resolveAll, place, simulatePlace,
   findHint, countImmediateMoves, hasMergeMove,
   shuffleGrid, hasAnyMergeMove
 }

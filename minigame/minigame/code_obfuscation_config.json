@@ -5,6 +5,14 @@
 		{
 			"path": "js/scenes/titleShop.js",
 			"sub_switch": true
+		},
+		{
+			"path": "js/scenes/menu.js",
+			"sub_switch": true
+		},
+		{
+			"path": "js/skins.js",
+			"sub_switch": true
 		}
 	]
 }

@@ -232,14 +232,15 @@ function drawModal(ctx, W, H, m, L) {
   fillRR(ctx, L.box.x, L.box.y, L.box.w, L.box.h, 20, cardGrad)
   strokeRR(ctx, L.box.x, L.box.y, L.box.w, L.box.h, 20, '#7a3f22', 2)
   text(ctx, m.title, W / 2, L.box.y + 38, {
-    size: 20, weight: 'bold', color: '#7a3f22', align: 'center'
+    size: 20, weight: 'bold', color: '#7a3f22', align: 'center', maxWidth: L.box.w - 36
   })
   let ly = L.box.y + 72
   const lines = m.lines || []
   const lh = m.lineSize ? Math.max(18, m.lineSize + 10) : 24
   for (let i = 0; i < lines.length; i++) {
     text(ctx, lines[i], W / 2, ly, {
-      size: m.lineSize || 14, color: m.lineColors && m.lineColors[i] ? m.lineColors[i] : '#8a5a2b', align: 'center'
+      size: m.lineSize || 14, color: m.lineColors && m.lineColors[i] ? m.lineColors[i] : '#8a5a2b',
+      align: 'center', maxWidth: L.box.w - 44
     })
     ly += lh
   }
@@ -609,13 +610,18 @@ function drawGuide(ctx, w, h, o) {
     text(ctx, ln, pad + 14, by + 20 + i * 22, { size: 14, color: '#7a3f22' })
   })
   const footY = by + bh - 18
-  text(ctx, '指引 ' + (o.idx + 1) + '/' + o.total, pad + 14, footY, {
-    size: 11, color: '#a5733f', baseline: 'middle'
-  })
-  const skipR = { x: pad + bw - 102, y: footY - 12, w: 90, h: 24 }
-  button(ctx, skipR.x, skipR.y, skipR.w, skipR.h, '跳过指引', {
-    bg: '#f0dcc0', border: '#b98a5e', color: '#7a3f22', size: 12, weight: 'normal', radius: 12
-  })
+  if (!o.hideSkip) {
+    text(ctx, '指引 ' + (o.idx + 1) + '/' + o.total, pad + 14, footY, {
+      size: 11, color: '#a5733f', baseline: 'middle'
+    })
+  }
+  let skipR = null
+  if (!o.hideSkip) {
+    skipR = { x: pad + bw - 102, y: footY - 12, w: 90, h: 24 }
+    button(ctx, skipR.x, skipR.y, skipR.w, skipR.h, '跳过指引', {
+      bg: '#f0dcc0', border: '#b98a5e', color: '#7a3f22', size: 12, weight: 'normal', radius: 12
+    })
+  }
   // footText 可选：默认「轻点任意处继续」；传 '' 则整句不画（实操关不需要底部提示）
   if (o.footText !== '') {
     text(ctx, o.footText || '轻点任意处继续', pad + bw / 2 - 8, footY, {

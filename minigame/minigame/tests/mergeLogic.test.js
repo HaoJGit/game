@@ -185,5 +185,64 @@ function eq(name, a, b) { ok(name + ' (' + JSON.stringify(a) + ' == ' + JSON.str
     [].concat.apply([], g3d).sort().join(','))
 }
 
+// 11) 斜线三连：额外新增规则，原四方向连通规则完全不变
+{
+  // ↘ 方向连续 3 个
+  const g = L.createGrid()
+  g[1][1] = 1; g[2][2] = 1
+  const r = L.place(g, 3, 3, 1)
+  ok('斜线 ↘：三连能合成', r.steps.length === 1 && r.steps[0].cells.length === 3)
+  eq('斜线 ↘：结果留落点 (3,3)=L2', g[3][3], 2)
+  eq('斜线 ↘：其余清空 (1,1)', g[1][1], 0)
+  eq('斜线 ↘：其余清空 (2,2)', g[2][2], 0)
+
+  // ↙ 方向连续 3 个
+  const g2 = L.createGrid()
+  g2[1][5] = 2; g2[2][4] = 2
+  const r2 = L.place(g2, 3, 3, 2)
+  ok('斜线 ↙：三连能合成', r2.steps.length === 1 && r2.steps[0].cells.length === 3)
+  eq('斜线 ↙：结果留落点 (3,3)=L3', g2[3][3], 3)
+
+  // 斜线 4 连及以上也合成
+  const g3 = L.createGrid()
+  g3[0][0] = 1; g3[1][1] = 1; g3[2][2] = 1
+  const r3 = L.place(g3, 3, 3, 1)
+  ok('斜线：4 连及以上能合成', r3.steps.length === 1 && r3.steps[0].cells.length === 4)
+  eq('斜线：4 连一次清空 4 格', g3[0][0] + g3[1][1] + g3[2][2], 0)
+
+  // 斜线不足 3 个不合成；孤立斜角也不算
+  const g4 = L.createGrid()
+  g4[1][1] = 1
+  const r4 = L.place(g4, 2, 2, 1)
+  ok('斜线：只有 2 个不合成', r4.steps.length === 0)
+  eq('斜线：不足 3 不消耗棋子', g4[1][1], 1)
+  eq('diagLines：孤立斜角不返回', L.diagLines(g4, 1, 1, 1).length, 0)
+
+  // 不借斜角把正交块粘成大片：落点正交邻居（不与斜线格正交相连）保留
+  const g5 = L.createGrid()
+  g5[0][0] = 1; g5[1][1] = 1; g5[3][2] = 1 // (3,2) 是落点 (2,2) 的正交邻居，与斜线格不正交相连
+  L.place(g5, 2, 2, 1)
+  eq('斜线：不把正交邻居粘进来', g5[3][2], 1)
+  eq('斜线：仅清斜线 3 格中的另外 2 格', g5[0][0] + g5[1][1], 0)
+
+  // 原四方向规则优先：四方向与斜线同时可合成时，只按原四方向组合成，不额外吞斜线格
+  const g6 = L.createGrid()
+  g6[3][1] = 1; g6[3][2] = 1; g6[4][4] = 1; g6[5][5] = 1
+  const r6 = L.place(g6, 3, 3, 1)
+  ok('四方向优先：原规则照常合成', r6.steps.length === 1 && r6.steps[0].cells.length === 3)
+  eq('四方向优先：合成组只含原横排 3 格', g6[3][1] + g6[3][2], 0)
+  eq('四方向优先：不额外吞斜线格', g6[4][4] + g6[5][5], 2)
+
+  // 提示 / 满盘判定 / 打乱全盘消解均同步识别斜线
+  const g7 = L.createGrid()
+  g7[1][1] = 1; g7[2][2] = 1
+  ok('提示：识别斜线落点', L.hasMergeMove(g7, 1, L.MAX_LEVEL))
+  const h7 = L.findHint(g7, 1, L.MAX_LEVEL)
+  ok('提示：斜线落点合并数为 1', !!h7 && h7.mergeCnt === 1)
+  const g8 = L.createGrid()
+  g8[0][0] = 1; g8[1][1] = 1; g8[2][2] = 1
+  ok('全盘消解：消解斜线三连', L.resolveAll(g8, L.MAX_LEVEL).length === 1 && g8[0][0] === 2)
+}
+
 console.log('\n结果: PASS=' + pass + ' FAIL=' + fail)
 process.exit(fail ? 1 : 0)
